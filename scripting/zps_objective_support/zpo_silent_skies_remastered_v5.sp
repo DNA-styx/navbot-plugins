@@ -4,12 +4,15 @@
  * NavBot ZPS objective support module for the zpo_silent_skies_remastered_v5 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.15.0
+ * Module version: 0.16.0
  * Author: Claude.ai guided by DNA.styx
  *
- * Status:
+ * Status: Phases 0-8 tested on NavBot 0.1.6 (5f101ea). Phases 9-15 untested.
  *
  * Issues:
+ * - Phase 8: carriers can still be pulled away by weapon/item pickups until
+ *   within 512 units of the generator (NavBot ObjectiveDropItem ShouldHurry).
+ * - The elevator only works once the power is on; untested with bots.
  */
 
 // Only Init() and Think() are called from outside this file. Every other
@@ -56,22 +59,15 @@ enum ZPOSilentSkiesRemasteredV5_Pending
 static ZPOSilentSkiesRemasteredV5_Pending s_PendingObjective = ZPOSilentSkiesRemasteredV5_Pending_None;
 static float s_PendingTime;
 static int s_PendingEntRef = INVALID_ENT_REFERENCE;
-static int s_LastGroundRef[MAXPLAYERS + 1];
 
 static ZPOSilentSkiesRemasteredV5_Phase s_CurrentPhase = ZPOSilentSkiesRemasteredV5_Phase_None;
 
 void ZPOSilentSkiesRemasteredV5_Init()
 {
 	g_ThinkFunc = ZPOSilentSkiesRemasteredV5_Think;
-	g_OnRoundEndFunc = ZPOSilentSkiesRemasteredV5_DebugRoundEnd;
 
 	s_CurrentPhase = ZPOSilentSkiesRemasteredV5_Phase_None;
 	s_PendingObjective = ZPOSilentSkiesRemasteredV5_Pending_None;
-
-	for (int client = 0; client <= MaxClients; client++)
-	{
-		s_LastGroundRef[client] = INVALID_ENT_REFERENCE;
-	}
 
 	ZPOSilentSkiesRemasteredV5_WaitForStart();
 }
@@ -104,43 +100,6 @@ void ZPOSilentSkiesRemasteredV5_Think()
 			ZPOSilentSkiesRemasteredV5_TargetNextBarrier(INVALID_ENT_REFERENCE);
 		}
 	}
-
-	ZPOSilentSkiesRemasteredV5_DebugElevators();
-	ZPOSilentSkiesRemasteredV5_DebugCarrier();
-}
-
-// TEMPORARY DEBUG - every 5 seconds while a bot carries the current can,
-// logs the carrier and dumps every bot's active task.
-static void ZPOSilentSkiesRemasteredV5_DebugCarrier()
-{
-	static float s_NextDump;
-
-	if (s_CansDone || GetGameTime() < s_NextDump)
-	{
-		return;
-	}
-
-	int can = EntRefToEntIndex(s_CarriedCanRef);
-
-	if (can <= MaxClients)
-	{
-		return;
-	}
-
-	int owner = GetEntPropEnt(can, Prop_Send, "m_hOwner");
-
-	if (owner < 1 || owner > MaxClients || !IsClientInGame(owner))
-	{
-		return;
-	}
-
-	s_NextDump = GetGameTime() + 5.0;
-
-	float pos[3];
-	GetClientAbsOrigin(owner, pos);
-
-	LogDebugMessage("SilentSkies: Carrier %N has can %d at %.0f %.0f %.0f, armour %d", owner, can, pos[0], pos[1], pos[2], GetEntProp(owner, Prop_Send, "m_ArmorValue"));
-	ServerCommand("sm_nbadmin_dump_behavior");
 }
 
 // Tells bots to drop every item_deliver they carry. Any follow-up objective
@@ -155,81 +114,8 @@ static void ZPOSilentSkiesRemasteredV5_DropAllItems(ZPOSilentSkiesRemasteredV5_P
 	s_PendingEntRef = (entity == INVALID_ENT_REFERENCE) ? INVALID_ENT_REFERENCE : EntIndexToEntRef(entity);
 }
 
-// TEMPORARY DEBUG - logs survivor bots standing on a moving brush entity
-// (elevators, lifts, trains) so elevator use shows in the log.
-static void ZPOSilentSkiesRemasteredV5_DebugElevators()
-{
-	for (int client = 1; client <= MaxClients; client++)
-	{
-		if (!IsClientInGame(client) || !IsPlayerAlive(client) || GetClientTeam(client) != 2 || !NavBotManager.IsNavBot(client))
-		{
-			continue;
-		}
-
-		int ground = GetEntPropEnt(client, Prop_Send, "m_hGroundEntity");
-		int groundRef = (ground > MaxClients) ? EntIndexToEntRef(ground) : INVALID_ENT_REFERENCE;
-
-		if (groundRef == s_LastGroundRef[client])
-		{
-			continue;
-		}
-
-		s_LastGroundRef[client] = groundRef;
-
-		if (groundRef == INVALID_ENT_REFERENCE)
-		{
-			continue;
-		}
-
-		char classname[64];
-		GetEntityClassname(ground, classname, sizeof(classname));
-
-		if (StrContains(classname, "func_", false) != 0 || StrEqual(classname, "func_brush") || StrEqual(classname, "func_detail"))
-		{
-			continue;
-		}
-
-		char name[64];
-		GetEntPropString(ground, Prop_Data, "m_iName", name, sizeof(name));
-
-		float pos[3];
-		GetClientAbsOrigin(client, pos);
-
-		LogDebugMessage("SilentSkies: Elevator - %N on %s \"%s\" (entity %d) at %.0f %.0f %.0f", client, classname, name, ground, pos[0], pos[1], pos[2]);
-	}
-}
-
-// TEMPORARY DEBUG - remove once the full chain is confirmed working.
-static void ZPOSilentSkiesRemasteredV5_DebugRoundEnd()
-{
-	int survivors = 0;
-	int zombies = 0;
-
-	for (int client = 1; client <= MaxClients; client++)
-	{
-		if (!IsClientInGame(client) || !IsPlayerAlive(client))
-		{
-			continue;
-		}
-
-		if (GetClientTeam(client) == 2)
-		{
-			survivors++;
-		}
-		else if (GetClientTeam(client) == 3)
-		{
-			zombies++;
-		}
-	}
-
-	LogDebugMessage("SilentSkies: Round end - alive survivors %d, alive zombies %d", survivors, zombies);
-}
-
 static void ZPOSilentSkiesRemasteredV5_ChatMsgSurvivors(const char[] msg)
 {
-	// TEMPORARY DEBUG - remove once the full chain is confirmed working.
-	LogDebugMessage("SilentSkies: Phase message: %s", msg);
-
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (IsClientInGame(client) && GetClientTeam(client) == 2)
@@ -298,9 +184,6 @@ static void ZPOSilentSkiesRemasteredV5_OnCanPickup(const char[] output, int call
 
 	HookSingleEntityOutput(caller, "OnItemDropped", ZPOSilentSkiesRemasteredV5_OnCanDropped, true);
 
-	// TEMPORARY DEBUG - tracks gas can carriers.
-	ZPOSilentSkiesRemasteredV5_DebugCan("picked up", caller, activator);
-
 	if (activator < 1 || activator > MaxClients || !NavBotManager.IsNavBot(activator))
 	{
 		return;
@@ -332,40 +215,10 @@ static void ZPOSilentSkiesRemasteredV5_OnCanDropped(const char[] output, int cal
 
 	HookSingleEntityOutput(caller, "OnPlayerPickup", ZPOSilentSkiesRemasteredV5_OnCanPickup, true);
 
-	// TEMPORARY DEBUG - tracks gas can carriers.
-	ZPOSilentSkiesRemasteredV5_DebugCan("dropped", caller, activator);
-
 	if (EntRefToEntIndex(s_CarriedCanRef) == caller)
 	{
 		ZPOSilentSkiesRemasteredV5_SearchForCans();
 	}
-}
-
-// TEMPORARY DEBUG - logs a gas can pickup or drop with the player, their
-// position, distance to the current receiver and their active task.
-static void ZPOSilentSkiesRemasteredV5_DebugCan(const char[] action, int can, int activator)
-{
-	char who[MAX_NAME_LENGTH] = "unknown";
-	float pos[3];
-	float dist = -1.0;
-
-	if (activator >= 1 && activator <= MaxClients && IsClientInGame(activator))
-	{
-		GetClientName(activator, who, sizeof(who));
-	}
-
-	GetEntPropVector(can, Prop_Data, "m_vecAbsOrigin", pos);
-
-	int receiver = EntRefToEntIndex(s_CanReceiverRef);
-
-	if (receiver != INVALID_ENT_REFERENCE)
-	{
-		float rpos[3];
-		GetEntPropVector(receiver, Prop_Data, "m_vecAbsOrigin", rpos);
-		dist = GetVectorDistance(pos, rpos);
-	}
-
-	LogDebugMessage("SilentSkies: Can %d %s by %s at %.0f %.0f %.0f (%.0f from receiver)", can, action, who, pos[0], pos[1], pos[2], dist);
 }
 
 static void ZPOSilentSkiesRemasteredV5_OnCanDelivered(const char[] output, int caller, int activator, float delay)
@@ -376,9 +229,6 @@ static void ZPOSilentSkiesRemasteredV5_OnCanDelivered(const char[] output, int c
 	}
 
 	HookSingleEntityOutput(caller, "OnItemDelivered", ZPOSilentSkiesRemasteredV5_OnCanDelivered, true);
-
-	// TEMPORARY DEBUG - remove once the full chain is confirmed working.
-	LogDebugMessage("SilentSkies: Can delivered");
 
 	ZPOSilentSkiesRemasteredV5_SearchForCans();
 }
@@ -687,12 +537,6 @@ static void ZPOSilentSkiesRemasteredV5_EnterCode(const char[] output, int caller
 		{
 			HookSingleEntityOutput(button, "OnUseLocked", ZPOSilentSkiesRemasteredV5_OnCodeReset, true);
 		}
-		else
-		{
-			HookSingleEntityOutput(button, "OnUseLocked", ZPOSilentSkiesRemasteredV5_DebugFinalLocked, false);
-		}
-
-		LogDebugMessage("SilentSkies: Code button %d is %s (entity %d)", i + 1, name, button);
 	}
 
 	s_CurrentPhase = ZPOSilentSkiesRemasteredV5_Phase_EnterCode;
@@ -746,12 +590,6 @@ static void ZPOSilentSkiesRemasteredV5_UpdateCodeBots(bool allowPress)
 	{
 		codeBot = ZPOSilentSkiesRemasteredV5_FindCodeBot();
 		s_CodeBotRef = (codeBot == 0) ? INVALID_ENT_REFERENCE : EntIndexToEntRef(codeBot);
-
-		// TEMPORARY DEBUG - remove once code entry is confirmed working.
-		if (codeBot != 0)
-		{
-			LogDebugMessage("SilentSkies: Code bot is %N", codeBot);
-		}
 	}
 
 	for (int client = 1; client <= MaxClients; client++)
@@ -795,9 +633,6 @@ static void ZPOSilentSkiesRemasteredV5_UpdateCodeBots(bool allowPress)
 
 		if (allowPress && GetEntProp(button, Prop_Data, "m_bLocked") == 0)
 		{
-			// TEMPORARY DEBUG - remove once code entry is confirmed working.
-			LogDebugMessage("SilentSkies: Assisted press on code button %d for %N", s_CodeStep + 1, client);
-
 			AcceptEntityInput(button, "Press", client, client);
 		}
 	}
@@ -811,8 +646,6 @@ static void ZPOSilentSkiesRemasteredV5_OnCodePressed(const char[] output, int ca
 	}
 
 	HookSingleEntityOutput(caller, "OnPressed", ZPOSilentSkiesRemasteredV5_OnCodePressed, true);
-
-	ZPOSilentSkiesRemasteredV5_DebugCodePress("OnPressed", caller, activator);
 
 	for (int i = 0; i < sizeof(s_CodeRefs) - 1; i++)
 	{
@@ -835,50 +668,16 @@ static void ZPOSilentSkiesRemasteredV5_OnCodeReset(const char[] output, int call
 
 	HookSingleEntityOutput(caller, "OnUseLocked", ZPOSilentSkiesRemasteredV5_OnCodeReset, true);
 
-	ZPOSilentSkiesRemasteredV5_DebugCodePress("OnUseLocked (reset)", caller, activator);
-
 	s_CodeStep = 0;
 	ZPOSilentSkiesRemasteredV5_UpdateCodeBots(false);
-}
-
-// TEMPORARY DEBUG - remove once code entry is confirmed working.
-static void ZPOSilentSkiesRemasteredV5_DebugFinalLocked(const char[] output, int caller, int activator, float delay)
-{
-	if (s_CodeDone)
-	{
-		return;
-	}
-
-	ZPOSilentSkiesRemasteredV5_DebugCodePress("OnUseLocked (final)", caller, activator);
-}
-
-// TEMPORARY DEBUG - remove once code entry is confirmed working.
-static void ZPOSilentSkiesRemasteredV5_DebugCodePress(const char[] output, int caller, int activator)
-{
-	char name[32];
-	GetEntPropString(caller, Prop_Data, "m_iName", name, sizeof(name));
-
-	char who[MAX_NAME_LENGTH] = "unknown";
-
-	if (activator >= 1 && activator <= MaxClients && IsClientInGame(activator))
-	{
-		GetClientName(activator, who, sizeof(who));
-	}
-
-	LogDebugMessage("SilentSkies: %s on %s by %s (target step %d)", output, name, who, s_CodeStep + 1);
 }
 
 /**
  * Phase: 8 - Fuel generators
  * Summary: Carry gas cans to the generators one at a time.
- * Entity: logic_case
- * Bot action: none (placeholder - objective reset)
+ * Entity: item_deliver, trigger_itemreceiver, logic_case
+ * Bot action: FIND_ITEM, DROP_ITEM
  * Confirmation: Both generators are fuelled.
- *
- * PLACEHOLDER: bots carrying cans are pulled away by the scenario task's
- * weapon/ammo/health/armour searches, because ObjectiveDropItem does not
- * answer ShouldHurry. Restore StartCanDelivery() with the "BT" receiver once
- * NavBot is fixed.
  */
 static void ZPOSilentSkiesRemasteredV5_FuelGenerators(const char[] output, int caller, int activator, float delay)
 {
@@ -887,7 +686,13 @@ static void ZPOSilentSkiesRemasteredV5_FuelGenerators(const char[] output, int c
 
 	ZPOSilentSkiesRemasteredV5_ChatMsgSurvivors("Find gas cans and fuel the generators!");
 
-	NavBotZPSModInterface.ResetObjective();
+	int receiver = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_itemreceiver", "BT");
+
+	if (receiver == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_silent_skies_remastered_v5: Failed to find trigger_itemreceiver! Name: BT");
+		return;
+	}
 
 	int fuelcase = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "logic_case", "Lo0");
 
@@ -899,19 +704,7 @@ static void ZPOSilentSkiesRemasteredV5_FuelGenerators(const char[] output, int c
 
 	HookSingleEntityOutput(fuelcase, "OnCase06", ZPOSilentSkiesRemasteredV5_TurnOnRadio, true);
 
-	// TEMPORARY DEBUG - logs each generator fuel step.
-	static const char cases[][] = { "OnCase01", "OnCase02", "OnCase03", "OnCase04", "OnCase05", "OnCase06" };
-
-	for (int i = 0; i < sizeof(cases); i++)
-	{
-		HookSingleEntityOutput(fuelcase, cases[i], ZPOSilentSkiesRemasteredV5_DebugFuelCase, true);
-	}
-}
-
-// TEMPORARY DEBUG - logs each generator fuel step.
-static void ZPOSilentSkiesRemasteredV5_DebugFuelCase(const char[] output, int caller, int activator, float delay)
-{
-	LogDebugMessage("SilentSkies: Fuel logic_case Lo0 %s", output);
+	ZPOSilentSkiesRemasteredV5_StartCanDelivery(receiver);
 }
 
 /**
@@ -1003,14 +796,6 @@ static void ZPOSilentSkiesRemasteredV5_DeliverSupplies(const char[] output, int 
 
 	HookSingleEntityOutput(counter, "OutValue", ZPOSilentSkiesRemasteredV5_ClearTracks, true);
 
-	// TEMPORARY DEBUG - checks whether trigger_itemreceiver output hooks fire.
-	int receiver = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_itemreceiver", "TT");
-
-	if (receiver != INVALID_ENT_REFERENCE)
-	{
-		HookSingleEntityOutput(receiver, "OnItemDelivered", ZPOSilentSkiesRemasteredV5_DebugSuppliesReceiver, true);
-	}
-
 	int box = INVALID_ENT_REFERENCE;
 
 	while ((box = FindNamedEntityOfClassname(box, "item_deliver", "ID2")) != INVALID_ENT_REFERENCE)
@@ -1075,12 +860,6 @@ static void ZPOSilentSkiesRemasteredV5_OnSuppliesDropped(const char[] output, in
 	{
 		ZPOSilentSkiesRemasteredV5_SearchForSupplies();
 	}
-}
-
-// TEMPORARY DEBUG - checks whether trigger_itemreceiver output hooks fire.
-static void ZPOSilentSkiesRemasteredV5_DebugSuppliesReceiver(const char[] output, int caller, int activator, float delay)
-{
-	LogDebugMessage("SilentSkies: TT OnItemDelivered hook fired");
 }
 
 /**
