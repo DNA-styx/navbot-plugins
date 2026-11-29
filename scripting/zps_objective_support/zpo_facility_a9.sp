@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_facility_a9 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.5.1
+ * Module version: 0.6.2
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -250,7 +250,7 @@ static void ZPOFacilityA9_HackElevator(const char[] output, int caller, int acti
 		return;
 	}
 
-	HookSingleEntityOutput(door, "OnOpen", ZPOFacilityA9_EnterElevator, true);
+	HookSingleEntityOutput(door, "OnOpen", ZPOFacilityA9_ClimbToSurface, true);
 
 	ZPOFacilityA9_ChatMsgSurvivors("Hacking the elevator door! Hold on for about a minute!");
 
@@ -258,52 +258,25 @@ static void ZPOFacilityA9_HackElevator(const char[] output, int caller, int acti
 }
 
 /**
- * Phase: 7 - Enter elevator
- * Summary: Get into the elevator while a human closes the door.
- * Entity: func_button
- * Bot action: MOVE_TO_ENTITY
- * Confirmation: The elevator door button is pressed.
- */
-static void ZPOFacilityA9_EnterElevator(const char[] output, int caller, int activator, float delay)
-{
-	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "ElevButton1");
-
-	if (button == INVALID_ENT_REFERENCE)
-	{
-		LogError("zpo_facility_a9: Failed to find ElevButton1 func_button!");
-		return;
-	}
-
-	HookSingleEntityOutput(button, "OnPressed", ZPOFacilityA9_ClimbToSurface, true);
-
-	ZPOFacilityA9_ChatMsgSurvivors("The elevator is open! Get in and close the door!");
-
-	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(button);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
-}
-
-/**
- * Phase: 8 - Climb to surface
+ * Phase: 7 - Climb to surface
  * Summary: Climb the elevator shaft to the surface.
- * Entity: trigger_once
+ * Entity: info_beacon, trigger_once
  * Bot action: MOVE_TO_ENTITY
  * Confirmation: A survivor reaches the surface.
  */
 static void ZPOFacilityA9_ClimbToSurface(const char[] output, int caller, int activator, float delay)
 {
-	const int hammerid = 442792;
-	int trigger = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "trigger_once", hammerid);
+	int beacon = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "info_beacon", "SurfaceAccessBeacon");
 
-	if (trigger == INVALID_ENT_REFERENCE)
+	if (beacon == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_facility_a9: Failed to find surface trigger_once! Hammer ID: %i", hammerid);
+		LogError("zpo_facility_a9: Failed to find SurfaceAccessBeacon info_beacon!");
 		return;
 	}
 
-	ZPOFacilityA9_ChatMsgSurvivors("The door is closed! Climb up to the surface!");
+	ZPOFacilityA9_ChatMsgSurvivors("The elevator is broken! Climb the shaft to the surface!");
 
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(trigger);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(beacon);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 }
