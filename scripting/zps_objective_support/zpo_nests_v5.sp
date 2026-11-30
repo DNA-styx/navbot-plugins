@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_nests_v5 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.9.3
+ * Module version: 0.9.4
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -63,7 +63,6 @@ static NavBotZPSObjectiveTypes s_CurrentType;
 static int s_CurrentEntityRef;
 
 static bool s_bActive;
-static float s_fNextUpdate;
 static float s_fStartTime;
 
 void ZPONestsV5_Init()
@@ -75,20 +74,17 @@ void ZPONestsV5_Init()
 	s_CurrentType = NAVBOT_ZPS_OBJECTIVE_NONE;
 	s_CurrentEntityRef = INVALID_ENT_REFERENCE;
 	s_bWaterRising = false;
-	s_fNextUpdate = 0.0;
 
 	ZPONestsV5_WaitForStart();
 }
 
 void ZPONestsV5_Think()
 {
-	if (!s_bActive || GetGameTime() < s_fNextUpdate)
+	if (!s_bActive)
 	{
 		return;
 	}
 
-	// Check the nests once a second.
-	s_fNextUpdate = GetGameTime() + 1.0;
 	ZPONestsV5_UpdateNests();
 }
 
