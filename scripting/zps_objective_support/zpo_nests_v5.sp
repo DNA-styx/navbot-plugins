@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_nests_v5 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.5.1
+ * Module version: 0.7.0
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -29,32 +29,37 @@ static const int s_NestTriggerIDs[ZPONESTSV5_NEST_COUNT] = { 159682, 54984, 8696
 // Map nest number for each entry.
 static const int s_NestNumbers[ZPONESTSV5_NEST_COUNT] = { 1, 2, 3, 6, 8, 9, 10, 7, 11 };
 
+// Survivor label of each nest's main info_beacon.
+static const char s_NestLabels[ZPONESTSV5_NEST_COUNT][] = {
+	"Close Zombiespawn(balcony)", "Close spawn(2nd floor)", "Close Zombiespawn(3rd floor)", "Close spawn(Basement)",
+	"Close spawn(3rd floor)", "Close spawn(2nd floor)", "Close Spawn!(4th floor)", "Raise water(3rd floor)", "Close spawn!(1st floor)"
+};
+
 static const char s_NestClassnames[ZPONESTSV5_NEST_COUNT][] = {
 	"trigger_multiple", "trigger_multiple", "trigger_multiple", "trigger_multiple",
 	"trigger_multiple", "trigger_multiple", "trigger_multiple", "func_button", "trigger_multiple"
 };
 
-// Hold point per nest (the nest's working info_beacon origin, the wheel beacon for nest 7,
-// or the doorway zone centre for nest 11).
+// Hold point per nest: a standing position inside each nest's capture zone,
+// or the wheel beacon for nest 7.
 static const float s_NestPoints[ZPONESTSV5_NEST_COUNT][3] = {
-	{ -606.0, -504.0, 394.0 },
-	{ 400.0, -370.0, 251.5 },
-	{ -1276.0, -300.0, 366.0 },
-	{ -1184.0, 880.0, -24.0 },
-	{ -1859.0, 1280.0, 370.8 },
-	{ -2991.0, 812.0, 242.0 },
-	{ -1232.0, -148.0, 540.0 },
+	{ -609.6, -488.1, 400.0 },
+	{ 402.6, -366.0, 256.0 },
+	{ -1234.1, -258.4, 401.0 },
+	{ -1179.5, 872.4, -16.0 },
+	{ -1852.5, 1269.6, 384.0 },
+	{ -3005.0, 811.2, 256.0 },
+	{ -1233.5, -161.5, 544.0 },
 	{ -664.0, 910.0, 331.0 },
 	{ -646.5, -61.1, 112.0 }
 };
 
-// Hold radius per nest. The nest 11 zone is a doorway, so bots must stand in it.
-static const float s_NestHoldRadius[ZPONESTSV5_NEST_COUNT] = { 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 24.0 };
+// Hold radius per nest. Capture zones are small, so bots must stand close to the hold point.
+static const float s_NestHoldRadius[ZPONESTSV5_NEST_COUNT] = { 24.0, 24.0, 24.0, 24.0, 24.0, 24.0, 24.0, 96.0, 24.0 };
 
-// Nest 11 parts: hold zone, power lever, door button breakable.
+// Nest 11 parts: power lever, door button breakable, doorway hold zone.
 static const float s_PowerLeverPoint[3] = { -1047.0, -23.7, 109.5 };
 static const float s_DoorButtonPoint[3] = { -754.5, -395.0, 99.0 };
-static int s_PowerZoneRef;
 static int s_PowerLeverRef;
 static int s_DoorButtonRef;
 
@@ -63,6 +68,7 @@ static bool s_bNestOpen[ZPONESTSV5_NEST_COUNT];
 static bool s_bNestClosed[ZPONESTSV5_NEST_COUNT];
 static bool s_bStatusCmdAdded;
 static int s_TargetNest;
+static int s_BoardRef;
 static ConVar s_cvFirstNest;
 static bool s_bWaterRising;
 static bool s_bHolding;
@@ -84,6 +90,7 @@ void ZPONestsV5_Init()
 		s_cvFirstNest = CreateConVar("sm_navbot_zpo_nests_first", "0", "Test only: map nest number the team goes to first on zpo_nests_v5. 0 = nearest nest.");
 	}
 	s_TargetNest = -1;
+	s_BoardRef = INVALID_ENT_REFERENCE;
 	s_bWaterRising = false;
 	s_bHolding = false;
 	s_fNextUpdate = 0.0;
@@ -139,6 +146,19 @@ static bool ZPONestsV5_CanReachNest(NavBot bot, int nest)
 	delete nav;
 
 	return reachable;
+}
+
+static void ZPONestsV5_StopSurvivorCommands()
+{
+	for (int client = 1; client <= MaxClients; client++)
+	{
+		NavBot bot = ZPONestsV5_GetSurvivorBot(client);
+
+		if (bot != NULL_NAVBOT)
+		{
+			bot.SendPluginCommand(NAVBOT_PLUGINCMD_STOPCMD);
+		}
+	}
 }
 
 // Picks the open nest nearest to the average position of the survivor bots,
@@ -282,6 +302,41 @@ static void ZPONestsV5_UpdateNests()
 		{
 			return;
 		}
+
+		char msg[128];
+		Format(msg, sizeof(msg), "We are heading to Nest %i: %s", s_NestNumbers[s_TargetNest], s_NestLabels[s_TargetNest]);
+		ZPONestsV5_ChatMsgSurvivors(msg);
+	}
+
+	// The FB1F boards on the way to nest 11 are broken first with the DESTROY_ENTITY objective.
+	if (s_TargetNest == ZPONESTSV5_POWER_NEST)
+	{
+		int board = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_breakable", "FB1F");
+
+		if (board != INVALID_ENT_REFERENCE)
+		{
+			if (EntRefToEntIndex(s_BoardRef) != board)
+			{
+				if (s_BoardRef == INVALID_ENT_REFERENCE)
+				{
+					ZPONestsV5_StopSurvivorCommands();
+				}
+
+				s_BoardRef = EntIndexToEntRef(board);
+
+				NavBotZPSModInterface.ResetObjective();
+				NavBotZPSModInterface.SetObjectiveGenericTargetEntity(board);
+				NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DESTROY_ENTITY);
+			}
+
+			return;
+		}
+	}
+
+	if (s_BoardRef != INVALID_ENT_REFERENCE)
+	{
+		s_BoardRef = INVALID_ENT_REFERENCE;
+		NavBotZPSModInterface.ResetObjective();
 	}
 
 	float goal[3];
@@ -295,8 +350,9 @@ static void ZPONestsV5_UpdateNests()
 	{
 		useEntity = EntRefToEntIndex(s_NestTriggerRefs[ZPONESTSV5_WHEEL_NEST]);
 	}
-	else if (s_TargetNest == ZPONESTSV5_POWER_NEST && EntRefToEntIndex(s_PowerZoneRef) == INVALID_ENT_REFERENCE)
+	else if (s_TargetNest == ZPONESTSV5_POWER_NEST)
 	{
+		// Nest 11 order: power lever, then door button, then hold the doorway.
 		useEntity = EntRefToEntIndex(s_PowerLeverRef);
 
 		if (useEntity != INVALID_ENT_REFERENCE)
@@ -306,7 +362,11 @@ static void ZPONestsV5_UpdateNests()
 		else
 		{
 			destroyEntity = EntRefToEntIndex(s_DoorButtonRef);
-			goal = s_DoorButtonPoint;
+
+			if (destroyEntity != INVALID_ENT_REFERENCE)
+			{
+				goal = s_DoorButtonPoint;
+			}
 		}
 	}
 
@@ -429,18 +489,10 @@ static void ZPONestsV5_CloseNests(const char[] output, int caller, int activator
 	}
 
 	// The map removes some nests at random, so missing Nest 11 parts are skipped.
-	s_PowerZoneRef = INVALID_ENT_REFERENCE;
 	s_PowerLeverRef = INVALID_ENT_REFERENCE;
 	s_DoorButtonRef = INVALID_ENT_REFERENCE;
 
-	int entity = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "trigger_multiple", 360714);
-
-	if (entity != INVALID_ENT_REFERENCE)
-	{
-		s_PowerZoneRef = EntIndexToEntRef(entity);
-	}
-
-	entity = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_button", 340786);
+	int entity = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_button", 340786);
 
 	if (entity != INVALID_ENT_REFERENCE)
 	{
@@ -513,7 +565,7 @@ static Action ZPONestsV5_StatusCmd(int client, int args)
 			strcopy(state, sizeof(state), "removed by map");
 		}
 
-		ReplyToCommand(client, "zpo_nests_v5: nest %i %s%s", s_NestNumbers[i], state, i == s_TargetNest ? " (team target)" : "");
+		ReplyToCommand(client, "zpo_nests_v5: nest %i %s - %s%s", s_NestNumbers[i], s_NestLabels[i], state, i == s_TargetNest ? " (team target)" : "");
 	}
 
 	return Plugin_Handled;
