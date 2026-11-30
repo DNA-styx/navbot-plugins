@@ -4,21 +4,24 @@
  * NavBot ZPS objective support module for the zpo_tanker map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.31.11
+ * Module version: 0.31.13
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: {good / usable / partially complete / unusable}
  *
- * Issues: GuardC4 (Phase 3) has no way to hold a bot in place, so a human
- *   is required to complete C4 arming.
+ * Issues: Phase 3 (GuardC4): human-only, bots never complete C4 arming.
+ *   Phases 5 and 7 pass with the C4 volume open; survivors are usually
+ *   wiped before the lifeboats, so Phases 8-9 are not yet confirmed.
  */
 
 static bool s_bPCP1Destroyed;
 static bool s_bPCP2Destroyed;
 static bool s_bPCP3Destroyed;
 static bool s_bAccessCodeButtonHooked;
-static bool s_bKeypadButtonHooked;
-static bool s_bHatchButtonHooked;
+static int s_iKeypadButtonRef;
+static bool s_bKeypadButtonDone;
+static int s_iHatchButtonRef;
+static bool s_bHatchButtonDone;
 static bool s_bLifeboat1Launched;
 static bool s_bBotsKilled;
 static bool s_bWaitingForArmTrigger;
@@ -32,8 +35,10 @@ void ZPOTanker_Init()
 	s_bPCP2Destroyed = false;
 	s_bPCP3Destroyed = false;
 	s_bAccessCodeButtonHooked = false;
-	s_bKeypadButtonHooked = false;
-	s_bHatchButtonHooked = false;
+	s_iKeypadButtonRef = INVALID_ENT_REFERENCE;
+	s_bKeypadButtonDone = false;
+	s_iHatchButtonRef = INVALID_ENT_REFERENCE;
+	s_bHatchButtonDone = false;
 	s_bLifeboat1Launched = false;
 	s_bBotsKilled = false;
 	s_bWaitingForArmTrigger = false;
@@ -255,16 +260,7 @@ static void ZPOTanker_PollAccessCodeButton()
 		return;
 	}
 
-	const int originalHammerID = 5038;
-	int button = INVALID_ENT_REFERENCE;
-
-	while ((button = FindNamedEntityOfClassname(button, "func_button", "AccessCode-Button")) != INVALID_ENT_REFERENCE)
-	{
-		if (GetEntProp(button, Prop_Data, "m_iHammerID") != originalHammerID)
-		{
-			break;
-		}
-	}
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "AccessCode-Button");
 
 	if (button == INVALID_ENT_REFERENCE)
 	{
@@ -287,29 +283,32 @@ static void ZPOTanker_PollAccessCodeButton()
  */
 static void ZPOTanker_PollKeypadButton()
 {
-	if (s_bKeypadButtonHooked)
+	if (s_bKeypadButtonDone)
 	{
 		return;
 	}
 
-	const int originalHammerID = 205026;
-	int button = INVALID_ENT_REFERENCE;
-
-	while ((button = FindNamedEntityOfClassname(button, "func_button", "Keypad-Button")) != INVALID_ENT_REFERENCE)
+	if (s_iKeypadButtonRef != INVALID_ENT_REFERENCE)
 	{
-		if (GetEntProp(button, Prop_Data, "m_iHammerID") != originalHammerID)
+		// The map script removes the button once it is pressed.
+		if (EntRefToEntIndex(s_iKeypadButtonRef) != INVALID_ENT_REFERENCE)
 		{
-			break;
+			return;
 		}
+
+		s_bKeypadButtonDone = true;
+		ZPOTanker_ActivateGuardHatches();
+		return;
 	}
+
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "Keypad-Button");
 
 	if (button == INVALID_ENT_REFERENCE)
 	{
 		return;
 	}
 
-	s_bKeypadButtonHooked = true;
-	HookSingleEntityOutput(button, "OnPressed", ZPOTanker_OnKeypadButtonPressed, true);
+	s_iKeypadButtonRef = EntIndexToEntRef(button);
 
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
@@ -323,7 +322,7 @@ static void ZPOTanker_PollKeypadButton()
  * Bot action: MOVETO
  * Confirmation: n/a
  */
-static void ZPOTanker_OnKeypadButtonPressed(const char[] output, int caller, int activator, float delay)
+static void ZPOTanker_ActivateGuardHatches()
 {
 	NavBotZPSModInterface.ResetObjective();
 
@@ -343,38 +342,36 @@ static void ZPOTanker_OnKeypadButtonPressed(const char[] output, int caller, int
  */
 static void ZPOTanker_PollHatchButton()
 {
-	if (s_bHatchButtonHooked)
+	if (s_bHatchButtonDone)
 	{
 		return;
 	}
 
-	const int originalHammerID = 6922;
-	int button = INVALID_ENT_REFERENCE;
-
-	while ((button = FindNamedEntityOfClassname(button, "func_button", "Hatch-Button")) != INVALID_ENT_REFERENCE)
+	if (s_iHatchButtonRef != INVALID_ENT_REFERENCE)
 	{
-		if (GetEntProp(button, Prop_Data, "m_iHammerID") != originalHammerID)
+		// The map script removes the button once it is pressed.
+		if (EntRefToEntIndex(s_iHatchButtonRef) != INVALID_ENT_REFERENCE)
 		{
-			break;
+			return;
 		}
+
+		s_bHatchButtonDone = true;
+		ZPOTanker_ActivateEscapeToBoats();
+		return;
 	}
+
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "Hatch-Button");
 
 	if (button == INVALID_ENT_REFERENCE)
 	{
 		return;
 	}
 
-	s_bHatchButtonHooked = true;
-	HookSingleEntityOutput(button, "OnPressed", ZPOTanker_OnHatchButtonPressed, true);
+	s_iHatchButtonRef = EntIndexToEntRef(button);
 
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
-}
-
-static void ZPOTanker_OnHatchButtonPressed(const char[] output, int caller, int activator, float delay)
-{
-	ZPOTanker_ActivateEscapeToBoats();
 }
 
 /**
