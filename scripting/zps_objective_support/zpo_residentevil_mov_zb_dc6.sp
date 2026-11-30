@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_residentevil_mov_zb_dc6 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.5.2
+ * Module version: 0.6.4
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -18,8 +18,8 @@
 static bool s_bTrainStarted;
 static int s_ChamberBotUserId;
 static int s_ChamberButtonRef = INVALID_ENT_REFERENCE;
-static bool s_bChamberButtonLocked;
-static bool s_bChamberButtonSeenLocked;
+static float s_flZombieWaitEnd;
+static float s_flNextZombieWait;
 
 void ZPOResidentEvilDC6_Init()
 {
@@ -27,15 +27,51 @@ void ZPOResidentEvilDC6_Init()
 	s_bTrainStarted = false;
 	s_ChamberBotUserId = 0;
 	s_ChamberButtonRef = INVALID_ENT_REFERENCE;
-	s_bChamberButtonLocked = false;
-	s_bChamberButtonSeenLocked = false;
+	s_flZombieWaitEnd = 0.0;
+	s_flNextZombieWait = 0.0;
 
 	ZPOResidentEvilDC6_HackPanel();
 }
 
 void ZPOResidentEvilDC6_Think()
 {
+	ZPOResidentEvilDC6_HoldZombies();
 	ZPOResidentEvilDC6_CheckChamberButton();
+}
+
+// While the train is boarding, keeps every alive zombie bot waiting, including
+// zombies that respawn during the hold.
+static void ZPOResidentEvilDC6_HoldZombies()
+{
+	float now = GetGameTime();
+
+	if (now >= s_flZombieWaitEnd || now < s_flNextZombieWait)
+	{
+		return;
+	}
+
+	s_flNextZombieWait = now + 1.0;
+	float remaining = s_flZombieWaitEnd - now;
+
+	for (int client = 1; client <= MaxClients; client++)
+	{
+		if (!IsClientInGame(client) || !NavBotManager.IsNavBot(client))
+		{
+			continue;
+		}
+
+		if (GetClientTeam(client) != 3 || !IsPlayerAlive(client))
+		{
+			continue;
+		}
+
+		NavBot zombie = NavBotManager.GetNavBotByIndex(client);
+
+		if (zombie != NULL_NAVBOT)
+		{
+			zombie.SendPluginCommand(NAVBOT_PLUGINCMD_WAIT, remaining);
+		}
+	}
 }
 
 static void ZPOResidentEvilDC6_ChatMsgSurvivors(const char[] msg)
@@ -93,6 +129,14 @@ static void ZPOResidentEvilDC6_SendChamberPress(int button)
 	}
 }
 
+// Clears the objective when a button the map deletes on press is used, so
+// bots roam until the phase's own completion event fires.
+static void ZPOResidentEvilDC6_ClearObjective(const char[] output, int caller, int activator, float delay)
+{
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_NONE);
+	NavBotZPSModInterface.ResetObjective();
+}
+
 /**
  * Phase: 0 - Hack panel
  * Summary: Hack the mansion access panel.
@@ -123,6 +167,7 @@ static void ZPOResidentEvilDC6_HackPanel()
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_ClearObjective, true);
 	HookSingleEntityOutput(door, "OnOpen", ZPOResidentEvilDC6_RestorePower, true);
 }
 
@@ -153,8 +198,8 @@ static void ZPOResidentEvilDC6_RestorePower(const char[] output, int caller, int
 
 /**
  * Phase: 2 - Board train
- * Summary: Get on the train.
- * Entity: func_button
+ * Summary: Get on the train while zombie bots wait.
+ * Entity: func_tracktrain, func_button
  * Bot action: MOVE_TO_ENTITY
  * Confirmation: The boarding delay ends, or the train start button is pressed.
  */
@@ -168,10 +213,21 @@ static void ZPOResidentEvilDC6_BoardTrain(const char[] output, int caller, int a
 		return;
 	}
 
+	int train = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_tracktrain", "train");
+
+	if (train == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_tracktrain! Name: train");
+		return;
+	}
+
 	ZPOResidentEvilDC6_ChatMsgSurvivors("Power is on, get on the train!");
 
+	s_flZombieWaitEnd = GetGameTime() + 25.0;
+	s_flNextZombieWait = 0.0;
+
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(button);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(train);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_RideTrain, true);
 	CreateTimer(15.0, ZPOResidentEvilDC6_StartTrain, EntIndexToEntRef(button), TIMER_FLAG_NO_MAPCHANGE);
@@ -205,20 +261,12 @@ static Action ZPOResidentEvilDC6_StartTrain(Handle timer, int ref)
 /**
  * Phase: 2.2 - Ride train
  * Summary: Stay on the train until it reaches the Hive.
- * Entity: func_button, path_track
+ * Entity: func_tracktrain, path_track
  * Bot action: MOVE_TO_ENTITY
  * Confirmation: The train reaches the Hive station.
  */
 static void ZPOResidentEvilDC6_RideTrain(const char[] output, int caller, int activator, float delay)
 {
-	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "tb1");
-
-	if (button == INVALID_ENT_REFERENCE)
-	{
-		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_button! Name: tb1");
-		return;
-	}
-
 	int track = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "path_track", "p2");
 
 	if (track == INVALID_ENT_REFERENCE)
@@ -227,12 +275,21 @@ static void ZPOResidentEvilDC6_RideTrain(const char[] output, int caller, int ac
 		return;
 	}
 
+	int train = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_tracktrain", "train");
+
+	if (train == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_tracktrain! Name: train");
+		return;
+	}
+
 	s_bTrainStarted = true;
+	s_flZombieWaitEnd = GetGameTime() + 10.0;
 
 	ZPOResidentEvilDC6_ChatMsgSurvivors("Stay on the train!");
 
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(button);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(train);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 	HookSingleEntityOutput(track, "OnPass", ZPOResidentEvilDC6_PlantCharge, true);
 }
@@ -323,7 +380,7 @@ static void ZPOResidentEvilDC6_DiningHall(const char[] output, int caller, int a
  * Summary: Open the chamber doors.
  * Entity: func_button, func_door
  * Bot action: USE_BUTTON
- * Confirmation: The chamber doors start to open.
+ * Confirmation: The chamber doors are fully open.
  */
 static void ZPOResidentEvilDC6_ChamberDoors(const char[] output, int caller, int activator, float delay)
 {
@@ -348,7 +405,7 @@ static void ZPOResidentEvilDC6_ChamberDoors(const char[] output, int caller, int
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
-	HookSingleEntityOutput(door, "OnOpen", ZPOResidentEvilDC6_HackDoor, true);
+	HookSingleEntityOutput(door, "OnFullyOpen", ZPOResidentEvilDC6_HackDoor, true);
 }
 
 /**
@@ -381,12 +438,13 @@ static void ZPOResidentEvilDC6_HackDoor(const char[] output, int caller, int act
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_ClearObjective, true);
 	HookSingleEntityOutput(door, "OnFullyOpen", ZPOResidentEvilDC6_OpenChamber, true);
 }
 
 /**
  * Phase: 5 - Open chamber
- * Summary: Chamber bot moves to the chamber button and presses it once it unlocks.
+ * Summary: Chamber bot presses the chamber button.
  * Entity: func_button
  * Bot action: Plugin command USE_ENTITY (single bot)
  * Confirmation: The chamber button is pressed.
@@ -408,9 +466,6 @@ static void ZPOResidentEvilDC6_OpenChamber(const char[] output, int caller, int 
 	ZPOResidentEvilDC6_SendChamberPress(button);
 
 	s_ChamberButtonRef = EntIndexToEntRef(button);
-	s_bChamberButtonLocked = GetEntProp(button, Prop_Data, "m_bLocked") != 0;
-	s_bChamberButtonSeenLocked = s_bChamberButtonLocked;
-	LogDebugMessage("ResidentEvilDC6: Chamber button locked at Phase 5 start: %d", s_bChamberButtonLocked);
 }
 
 static void ZPOResidentEvilDC6_CheckChamberButton()
@@ -428,27 +483,25 @@ static void ZPOResidentEvilDC6_CheckChamberButton()
 		return;
 	}
 
-	bool locked = GetEntProp(button, Prop_Data, "m_bLocked") != 0;
+	int client = GetClientOfUserId(s_ChamberBotUserId);
 
-	if (locked == s_bChamberButtonLocked)
+	if (ZPOResidentEvilDC6_GetChamberBot(client) == NULL_NAVBOT)
 	{
 		return;
 	}
 
-	s_bChamberButtonLocked = locked;
-	LogDebugMessage("ResidentEvilDC6: Chamber button locked changed to: %d", locked);
+	float eye[3];
+	float pos[3];
+	GetClientEyePosition(client, eye);
+	GetEntPropVector(button, Prop_Data, "m_vecAbsOrigin", pos);
 
-	if (locked)
+	if (GetVectorDistance(eye, pos) > 100.0)
 	{
-		s_bChamberButtonSeenLocked = true;
 		return;
 	}
 
-	if (s_bChamberButtonSeenLocked)
-	{
-		s_ChamberButtonRef = INVALID_ENT_REFERENCE;
-		ZPOResidentEvilDC6_SendChamberPress(button);
-	}
+	s_ChamberButtonRef = INVALID_ENT_REFERENCE;
+	AcceptEntityInput(button, "Press", client, client);
 }
 
 /**
