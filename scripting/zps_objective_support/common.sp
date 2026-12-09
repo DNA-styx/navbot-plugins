@@ -32,6 +32,7 @@ enum ZPOMap
 	MAP_ZPO_FACILITY_A9,
 	MAP_ZPO_AQUATICA,
 	MAP_ZPO_NESTS_V5,
+	MAP_ZPO_DARKCULT_V28,
 }
 
 static ZPOMap s_detectedMap = MAP_UNKNOWN;
@@ -155,6 +156,10 @@ void DetectObjectiveMap()
 	else if (strcmp(map, "zpo_nests_v5") == 0)
 	{
 		s_detectedMap = MAP_ZPO_NESTS_V5;
+	}
+	else if (strcmp(map, "zpo_darkcult_v28") == 0)
+	{
+		s_detectedMap = MAP_ZPO_DARKCULT_V28;
 	}
 	else
 	{
@@ -284,6 +289,10 @@ void InitObjectives()
 		case MAP_ZPO_NESTS_V5:
 		{
 			ZPONestsV5_Init();
+		}
+		case MAP_ZPO_DARKCULT_V28:
+		{
+			ZPODarkcultV28_Init();
 		}
 		default:
 		{

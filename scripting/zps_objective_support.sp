@@ -49,6 +49,7 @@ float g_DetectionRadius;
 #include "zps_objective_support/zpo_facility_a9.sp"
 #include "zps_objective_support/zpo_aquatica.sp"
 #include "zps_objective_support/zpo_nests_v5.sp"
+#include "zps_objective_support/zpo_darkcult_v28.sp"
 #include "zps_objective_support/common.sp"
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
