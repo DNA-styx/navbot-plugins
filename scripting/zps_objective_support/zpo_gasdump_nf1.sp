@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_gasdump_nf1 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.16.2
+ * Module version: 0.16.4
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: {good / usable / partially complete / unusable}
@@ -12,10 +12,8 @@
  * Issues: {description of things that do not work, or "none known"}
  */
 
-// Requires the Stripper config zpo_gasdump_nf1.cfg (batteries and C4 packs
-// noswitch 0), otherwise bots drop them when they switch weapon to fight.
-
 static bool s_KeysFound;
+static int s_BatteryTarget;
 static int s_Round;
 static const int s_C4ReceiverIDs[5] = { 4303, 4314, 4326, 4336, 4410 };
 
@@ -33,6 +31,7 @@ void ZPOGasdumpNF1_Init()
 	g_ThinkFunc = ZPOGasdumpNF1_Think;
 
 	s_KeysFound = false;
+	s_BatteryTarget = INVALID_ENT_REFERENCE;
 	s_Round++;
 	s_Tornado = false;
 	s_ObjType = NAVBOT_ZPS_OBJECTIVE_NONE;
@@ -235,12 +234,24 @@ static Action ZPOGasdumpNF1_OnStockUpDone(Handle timer, int round)
 	return Plugin_Stop;
 }
 
+// One battery is delivered at a time; other carried batteries wait their turn.
 static void ZPOGasdumpNF1_OnBatteryTaken(const char[] output, int caller, int activator, float delay)
 {
 	HookSingleEntityOutput(caller, "OnItemDropped", ZPOGasdumpNF1_OnBatteryDropped, true);
 
 	ZPOGasdumpNF1_ChatMsgSurvivors("I've found a Battery");
 
+	if (ZPOGasdumpNF1_IsCarried(EntRefToEntIndex(s_BatteryTarget)))
+	{
+		LogDebugMessage("Gasdump: DEBUG battery %i taken, queued", caller);
+		return;
+	}
+
+	ZPOGasdumpNF1_DeliverBattery(caller);
+}
+
+static void ZPOGasdumpNF1_DeliverBattery(int item)
+{
 	int receiver = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_itemreceiver", "bat_t_receiver");
 
 	if (receiver == INVALID_ENT_REFERENCE)
@@ -249,14 +260,76 @@ static void ZPOGasdumpNF1_OnBatteryTaken(const char[] output, int caller, int ac
 		return;
 	}
 
-	ZPOGasdumpNF1_SetObjective(NAVBOT_ZPS_OBJECTIVE_DROP_ITEM, "battery", receiver, caller, 64.0);
+	s_BatteryTarget = EntIndexToEntRef(item);
+	LogDebugMessage("Gasdump: DEBUG drop target battery %i", item);
+	ZPOGasdumpNF1_SetObjective(NAVBOT_ZPS_OBJECTIVE_DROP_ITEM, "battery", receiver, item, 64.0);
+}
+
+static bool ZPOGasdumpNF1_IsCarried(int item)
+{
+	if (item <= 0)
+	{
+		return false;
+	}
+
+	for (int client = 1; client <= MaxClients; client++)
+	{
+		if (!IsClientInGame(client) || !IsPlayerAlive(client) || GetClientTeam(client) != 2)
+		{
+			continue;
+		}
+
+		int size = GetEntPropArraySize(client, Prop_Send, "m_hMyWeapons");
+
+		for (int i = 0; i < size; i++)
+		{
+			if (GetEntPropEnt(client, Prop_Send, "m_hMyWeapons", i) == item)
+			{
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+static void ZPOGasdumpNF1_NextBattery(int round)
+{
+	if (round != s_Round || !StrEqual(s_ObjItem, "battery"))
+	{
+		return;
+	}
+
+	if (ZPOGasdumpNF1_IsCarried(EntRefToEntIndex(s_BatteryTarget)))
+	{
+		return;
+	}
+
+	s_BatteryTarget = INVALID_ENT_REFERENCE;
+
+	int item = INVALID_ENT_REFERENCE;
+	char name[64];
+
+	while ((item = FindEntityByClassname(item, "item_deliver")) != INVALID_ENT_REFERENCE)
+	{
+		GetEntPropString(item, Prop_Data, "m_iName", name, sizeof(name));
+
+		if (strncmp(name, "battery", 7, false) == 0 && ZPOGasdumpNF1_IsCarried(item))
+		{
+			ZPOGasdumpNF1_DeliverBattery(item);
+			return;
+		}
+	}
+
+	LogDebugMessage("Gasdump: DEBUG no battery carried, find next");
+	ZPOGasdumpNF1_ActivateFindBattery();
 }
 
 static void ZPOGasdumpNF1_OnBatteryDropped(const char[] output, int caller, int activator, float delay)
 {
 	HookSingleEntityOutput(caller, "OnItemTaken", ZPOGasdumpNF1_OnBatteryTaken, true);
 
-	ZPOGasdumpNF1_ActivateFindBattery();
+	RequestFrame(ZPOGasdumpNF1_NextBattery, s_Round);
 }
 
 static void ZPOGasdumpNF1_OnBatteryDelivered(const char[] output, int caller, int activator, float delay)
@@ -266,7 +339,7 @@ static void ZPOGasdumpNF1_OnBatteryDelivered(const char[] output, int caller, in
 	LogDebugMessage("Gasdump: DEBUG battery delivered");
 	ZPOGasdumpNF1_ChatMsgSurvivors("I've delivered a Battery.");
 
-	ZPOGasdumpNF1_ActivateFindBattery();
+	RequestFrame(ZPOGasdumpNF1_NextBattery, s_Round);
 }
 
 static void ZPOGasdumpNF1_OnKeysFound(const char[] output, int caller, int activator, float delay)
