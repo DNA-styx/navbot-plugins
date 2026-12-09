@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_nests_v5 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.9.4
+ * Module version: 0.11.1
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -16,9 +16,9 @@
 // function is static void.
 
 #define ZPONESTSV5_NEST_COUNT 9
+#define ZPONESTSV5_BOARDS_NEST 4
 #define ZPONESTSV5_WHEEL_NEST 7
 #define ZPONESTSV5_POWER_NEST 8
-#define ZPONESTSV5_RANDOM_REMOVE_TIME 5.0
 
 // Map nest number for each entry.
 static const int s_NestNumbers[ZPONESTSV5_NEST_COUNT] = { 1, 2, 3, 6, 8, 9, 10, 7, 11 };
@@ -37,7 +37,7 @@ static const char s_NestClassnames[ZPONESTSV5_NEST_COUNT][] = {
 };
 static const int s_NestEntityIDs[ZPONESTSV5_NEST_COUNT] = { 159682, 54984, 86965, 139942, 154822, 258483, 265221, 146553, 365086 };
 
-// Standing position inside each nest's capture zone (the wheel for nest 7, the doorway for nest 11).
+// Standing position inside each nest's capture zone (the water hold point for nest 7, the doorway for nest 11).
 static const float s_NestPoints[ZPONESTSV5_NEST_COUNT][3] = {
 	{ -609.6, -488.1, 400.0 },
 	{ 402.6, -366.0, 256.0 },
@@ -46,15 +46,22 @@ static const float s_NestPoints[ZPONESTSV5_NEST_COUNT][3] = {
 	{ -1852.5, 1269.6, 384.0 },
 	{ -3005.0, 811.2, 256.0 },
 	{ -1233.5, -161.5, 544.0 },
-	{ -664.0, 910.0, 331.0 },
+	{ -670.8, 1041.2, 384.0 },
 	{ -646.5, -61.1, 112.0 }
 };
 
-// Where the team holds for nest 7 while the water rises.
-static const float s_WheelHoldPoint[3] = { -670.8, 1041.2, 384.0 };
+// Nest entry removed by each case of the map's random logic_cases (-1 = a nest this module does not handle).
+static const char s_CaseNames[][] = { "CASE9insteadof", "zsp10case", "zsp11CASE" };
+static const int s_CaseNests[][] = {
+	{ 2, 4, 5, -1, -1, -1 },
+	{ 1, 6, -1, -1, -1, -1 },
+	{ 3, -1, 0, 7, 8, 8 }
+};
 
 static int s_NestRefs[ZPONESTSV5_NEST_COUNT];
 static bool s_bNestOpen[ZPONESTSV5_NEST_COUNT];
+static bool s_bNestRemoved[ZPONESTSV5_NEST_COUNT];
+static int s_CasesPending;
 
 static bool s_bWaterRising;
 
@@ -63,7 +70,6 @@ static NavBotZPSObjectiveTypes s_CurrentType;
 static int s_CurrentEntityRef;
 
 static bool s_bActive;
-static float s_fStartTime;
 
 void ZPONestsV5_Init()
 {
@@ -99,8 +105,8 @@ static void ZPONestsV5_ChatMsgSurvivors(const char[] msg)
 	}
 }
 
-// Picks a random open nest.
-static int ZPONestsV5_PickNest()
+// Sets the target to a random open nest. Only called while at least one nest is open.
+static void ZPONestsV5_PickNest()
 {
 	int open[ZPONESTSV5_NEST_COUNT];
 	int count = 0;
@@ -113,12 +119,7 @@ static int ZPONestsV5_PickNest()
 		}
 	}
 
-	if (count == 0)
-	{
-		return -1;
-	}
-
-	return open[GetRandomInt(0, count - 1)];
+	s_TargetNest = open[GetRandomInt(0, count - 1)];
 }
 
 // Sets the objective for the current step of the target nest, only when it changes.
@@ -141,11 +142,6 @@ static void ZPONestsV5_SetObjective(NavBotZPSObjectiveTypes type, int entity)
 		float goal[3];
 		goal = s_NestPoints[s_TargetNest];
 
-		if (s_TargetNest == ZPONESTSV5_WHEEL_NEST)
-		{
-			goal = s_WheelHoldPoint;
-		}
-
 		CanAllBotsReachGoal(goal);
 		NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
 	}
@@ -167,10 +163,9 @@ static void ZPONestsV5_UpdateNests()
 
 	for (int i = 0; i < ZPONESTSV5_NEST_COUNT; i++)
 	{
-		bool open = EntRefToEntIndex(s_NestRefs[i]) != INVALID_ENT_REFERENCE;
+		bool open = !s_bNestRemoved[i] && EntRefToEntIndex(s_NestRefs[i]) != INVALID_ENT_REFERENCE;
 
-		// The map removes some nests at random just after the round starts.
-		if (s_bNestOpen[i] && !open && GetGameTime() >= s_fStartTime + ZPONESTSV5_RANDOM_REMOVE_TIME)
+		if (s_bNestOpen[i] && !open && !s_bNestRemoved[i])
 		{
 			char msg[128];
 			Format(msg, sizeof(msg), "Nest %i closed: %s! Move to the next one!", s_NestNumbers[i], s_NestLabels[i]);
@@ -188,22 +183,27 @@ static void ZPONestsV5_UpdateNests()
 		return;
 	}
 
+	// Wait until the map has picked which nests to remove.
+	if (s_CasesPending > 0)
+	{
+		return;
+	}
+
 	if (s_TargetNest == -1 || !s_bNestOpen[s_TargetNest])
 	{
-		s_TargetNest = ZPONestsV5_PickNest();
+		ZPONestsV5_PickNest();
 		s_CurrentType = NAVBOT_ZPS_OBJECTIVE_NONE;
-
-		if (s_TargetNest == -1)
-		{
-			return;
-		}
 
 		char msg[128];
 		Format(msg, sizeof(msg), "We are heading to Nest %i: %s", s_NestNumbers[s_TargetNest], s_NestLabels[s_TargetNest]);
 		ZPONestsV5_ChatMsgSurvivors(msg);
 	}
 
-	if (s_TargetNest == ZPONESTSV5_WHEEL_NEST)
+	if (s_TargetNest == ZPONESTSV5_BOARDS_NEST)
+	{
+		ZPONestsV5_BoardsStep();
+	}
+	else if (s_TargetNest == ZPONESTSV5_WHEEL_NEST)
 	{
 		ZPONestsV5_WheelStep();
 	}
@@ -251,6 +251,7 @@ static void ZPONestsV5_CloseNests(const char[] output, int caller, int activator
 	{
 		s_NestRefs[i] = INVALID_ENT_REFERENCE;
 		s_bNestOpen[i] = false;
+		s_bNestRemoved[i] = false;
 
 		int entity = FindEntityOfHammerID(INVALID_ENT_REFERENCE, s_NestClassnames[i], s_NestEntityIDs[i]);
 
@@ -262,6 +263,30 @@ static void ZPONestsV5_CloseNests(const char[] output, int caller, int activator
 
 		s_NestRefs[i] = EntIndexToEntRef(entity);
 		s_bNestOpen[i] = true;
+	}
+
+	// The map's logic_cases pick the nests to remove; hook every case output of each.
+	// When the start trigger had already fired before this module started (no caller),
+	// the cases have already run and the removed nests are already gone.
+	s_CasesPending = 0;
+
+	for (int c = 0; c < sizeof(s_CaseNames) && caller != INVALID_ENT_REFERENCE; c++)
+	{
+		int logicCase = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "logic_case", s_CaseNames[c]);
+
+		if (logicCase == INVALID_ENT_REFERENCE)
+		{
+			continue;
+		}
+
+		s_CasesPending++;
+
+		for (int n = 1; n <= 6; n++)
+		{
+			char caseOutput[16];
+			Format(caseOutput, sizeof(caseOutput), "OnCase%02d", n);
+			HookSingleEntityOutput(logicCase, caseOutput, ZPONestsV5_OnNestCase, true);
+		}
 	}
 
 	int branch = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "logic_branch", "zsp7branch");
@@ -278,11 +303,60 @@ static void ZPONestsV5_CloseNests(const char[] output, int caller, int activator
 	ZPONestsV5_ChatMsgSurvivors("Close the zombie nests! Stick together and hold each one!");
 
 	s_bActive = true;
-	s_fStartTime = GetGameTime();
+}
+
+// Marks the nest removed by the case the map picked.
+static void ZPONestsV5_OnNestCase(const char[] output, int caller, int activator, float delay)
+{
+	char name[32];
+	GetEntPropString(caller, Prop_Data, "m_iName", name, sizeof(name));
+
+	int caseNumber = StringToInt(output[6]);
+
+	for (int c = 0; c < sizeof(s_CaseNames); c++)
+	{
+		if (strcmp(name, s_CaseNames[c], false) != 0)
+		{
+			continue;
+		}
+
+		if (caseNumber >= 1 && caseNumber <= 6 && s_CaseNests[c][caseNumber - 1] != -1)
+		{
+			s_bNestRemoved[s_CaseNests[c][caseNumber - 1]] = true;
+		}
+
+		s_CasesPending--;
+		return;
+	}
 }
 
 /**
- * Phase: 1a - Nest 7 water wheel
+ * Phase: 1a - Nest 8 boards
+ * Summary: Break the two boards on the 4th floor doorway, then hold the nest.
+ * Entity: func_breakable, trigger_multiple
+ * Bot action: DESTROY_ENTITY, then MOVETO
+ * Confirmation: The nest 8 work trigger is removed.
+ */
+static void ZPONestsV5_BoardsStep()
+{
+	int board = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_breakable", 273869);
+
+	if (board == INVALID_ENT_REFERENCE)
+	{
+		board = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_breakable", 273852);
+	}
+
+	if (board != INVALID_ENT_REFERENCE)
+	{
+		ZPONestsV5_SetObjective(NAVBOT_ZPS_OBJECTIVE_DESTROY_ENTITY, board);
+		return;
+	}
+
+	ZPONestsV5_SetObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO, INVALID_ENT_REFERENCE);
+}
+
+/**
+ * Phase: 1b - Nest 7 water wheel
  * Summary: Turn the wheel, then hold nearby while the water rises.
  * Entity: func_button, logic_branch
  * Bot action: USE_BUTTON, then MOVETO
@@ -313,7 +387,7 @@ static void ZPONestsV5_OnWaterDraining(const char[] output, int caller, int acti
 }
 
 /**
- * Phase: 1b - Nest 11 power and doors
+ * Phase: 1c - Nest 11 power and doors
  * Summary: Break the boards, turn on the power, break the door button, then hold the doorway.
  * Entity: func_breakable, func_button, trigger_multiple
  * Bot action: DESTROY_ENTITY, USE_BUTTON, DESTROY_ENTITY, then MOVETO
