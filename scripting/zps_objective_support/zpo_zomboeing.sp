@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_zomboeing map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.23.3
+ * Module version: 0.23.4
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: {good / usable / partially complete / unusable}
@@ -325,15 +325,15 @@ static void ZPOZomboeing_OpenTowerDoor(const char[] output, int caller, int acti
  */
 static void ZPOZomboeing_UseKeyboard(const char[] output, int caller, int activator, float delay)
 {
-	ZPOZomboeing_ChatMsgSurvivors("Use the keyboard in the control tower!");
-
 	int keyboard = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "keyboard");
 
 	if (keyboard == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_zomboeing: Failed to find keyboard!");
+		// Lockdown already lifted.
 		return;
 	}
+
+	ZPOZomboeing_ChatMsgSurvivors("Use the keyboard in the control tower!");
 
 	int start = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "logic_relay", "start");
 
