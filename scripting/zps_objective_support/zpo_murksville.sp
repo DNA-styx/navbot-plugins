@@ -4,12 +4,13 @@
  * NavBot ZPS objective support module for the zpo_murksville map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.16.4
+ * Module version: 0.16.5
  * Author: Claude.ai guided by DNA.styx
  *
- * Status: WIP
+ * Status: usable
  *
- * Issues: Survivor bots not pushing cart reliably
+ * Issues: Phases 1-3 (find parts, retool, bring parts) are human-only
+ *   placeholders; bots roam until the battery spawns.
  */
 
 static bool s_bWaitingForBoatReady;
