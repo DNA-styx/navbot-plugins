@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_terminal_vf1 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.9.5
+ * Module version: 0.10.1
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: WIP. Search for and use Keycard. Find food. Find and guard Bus 
@@ -13,6 +13,7 @@
  */
 
 static bool s_SearchComplete;
+static bool s_GuardKeyFound;
 static int s_CaseNumber = -1;
 static int s_CorpseOrder[5];
 static bool s_CorpseCaptured[5];
@@ -29,6 +30,10 @@ static int s_FoodAreaCount[3];
 static int s_BusNumber = -1;
 static bool s_GasDelivered;
 static bool s_BusKeyDelivered;
+static int s_GasRef = INVALID_ENT_REFERENCE;
+static int s_BusKeyRef = INVALID_ENT_REFERENCE;
+static bool s_BusFoodDelivered;
+static int s_BusFoodRef = INVALID_ENT_REFERENCE;
 static bool s_BarricadeDone;
 static bool s_HumveeDone;
 static bool s_GateDone;
@@ -51,6 +56,7 @@ void ZPOTerminal_Init()
 {
 	g_ThinkFunc = ZPOTerminal_Think;
 	s_SearchComplete = false;
+	s_GuardKeyFound = false;
 	s_CaseNumber = -1;
 	s_CorpseIndex = 0;
 	s_KeyDelivered = false;
@@ -61,6 +67,10 @@ void ZPOTerminal_Init()
 	s_BusNumber = -1;
 	s_GasDelivered = false;
 	s_BusKeyDelivered = false;
+	s_GasRef = INVALID_ENT_REFERENCE;
+	s_BusKeyRef = INVALID_ENT_REFERENCE;
+	s_BusFoodDelivered = false;
+	s_BusFoodRef = INVALID_ENT_REFERENCE;
 	s_BarricadeDone = false;
 	s_HumveeDone = false;
 	s_GateDone = false;
@@ -310,6 +320,22 @@ void ZPOTerminal_Think()
 	{
 		ZPOTerminal_UpdateFoodObjective();
 	}
+
+	// The map kills gas1 and buskey when they are delivered.
+	if (!s_GasDelivered && s_GasRef != INVALID_ENT_REFERENCE && EntRefToEntIndex(s_GasRef) == INVALID_ENT_REFERENCE)
+	{
+		ZPOTerminal_FindBusKey();
+	}
+
+	if (!s_BusKeyDelivered && s_BusKeyRef != INVALID_ENT_REFERENCE && EntRefToEntIndex(s_BusKeyRef) == INVALID_ENT_REFERENCE)
+	{
+		ZPOTerminal_OnBusKeyDelivered();
+	}
+
+	if (!s_BusFoodDelivered && s_BusFoodRef != INVALID_ENT_REFERENCE && EntRefToEntIndex(s_BusFoodRef) == INVALID_ENT_REFERENCE)
+	{
+		s_BusFoodDelivered = true;
+	}
 }
 
 static void ZPOTerminal_ShuffleCorpseOrder()
@@ -395,6 +421,11 @@ static void ZPOTerminal_UpdateTriggerSearchObjective()
  */
 static void ZPOTerminal_OnCorpseCaptured(const char[] output, int caller, int activator, float delay)
 {
+	if (s_GuardKeyFound)
+	{
+		return;
+	}
+
 	int index = -1;
 
 	for (int i = 0; i < sizeof(s_CorpseOrder); i++)
@@ -441,6 +472,7 @@ static void ZPOTerminal_OnCorpseCaptured(const char[] output, int caller, int ac
 
 	if (strcmp(target, "guardkey", false) == 0)
 	{
+		s_GuardKeyFound = true;
 		ZPOTerminal_ChatMsgSurvivors("We've found the guard's key!");
 		ZPOTerminal_FindGuardKey();
 		return;
@@ -692,16 +724,35 @@ static void ZPOTerminal_OnBusSpawned(const char[] output, int caller, int activa
 		HookSingleEntityOutput(counter, "OnHitMax", ZPOTerminal_DestroyBarricade, true);
 	}
 
-	Format(name, sizeof(name), "receivekey_bus%d", s_BusNumber);
-	int receiver = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_itemreceiver", name);
+	int gas = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "item_deliver", "gas1");
 
-	if (receiver == INVALID_ENT_REFERENCE)
+	if (gas == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_terminal_vf1: Failed to find %s trigger_itemreceiver!", name);
+		LogError("zpo_terminal_vf1: Failed to find gas1 item_deliver!");
 		return;
 	}
 
-	HookSingleEntityOutput(receiver, "OnItemDelivered", ZPOTerminal_OnBusKeyDelivered, true);
+	s_GasRef = EntIndexToEntRef(gas);
+
+	int key = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "item_deliver", "buskey");
+
+	if (key == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_terminal_vf1: Failed to find buskey item_deliver!");
+		return;
+	}
+
+	s_BusKeyRef = EntIndexToEntRef(key);
+
+	int food = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "item_deliver", "food1");
+
+	if (food == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_terminal_vf1: Failed to find food1 item_deliver!");
+		return;
+	}
+
+	s_BusFoodRef = EntIndexToEntRef(food);
 }
 
 /**
@@ -740,7 +791,7 @@ static void ZPOTerminal_FindGas(const char[] output, int caller, int activator, 
  * Summary: Deliver the gas can to the bus.
  * Entity: item_deliver, trigger_itemreceiver
  * Bot action: DROP_ITEM "gas1" at the selected bus's gas receiver
- * Confirmation: receivegas1_bus{N}'s OnItemDelivered
+ * Confirmation: gas1 removed by the map on delivery
  */
 static void ZPOTerminal_DeliverGas(const char[] output, int caller, int activator, float delay)
 {
@@ -759,9 +810,6 @@ static void ZPOTerminal_DeliverGas(const char[] output, int caller, int activato
 		return;
 	}
 
-	HookSingleEntityOutput(receiver, "OnItemDelivered", ZPOTerminal_FindBusKey, true);
-	LogDebugMessage("Terminal: DEBUG hooked %s (entity %d) OnItemDelivered", name, receiver);
-
 	int item = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "item_deliver", "gas1");
 
 	if (item == INVALID_ENT_REFERENCE)
@@ -776,7 +824,7 @@ static void ZPOTerminal_DeliverGas(const char[] output, int caller, int activato
 	NavBotZPSModInterface.SetObjectiveItemSearchID("gas1");
 	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(item);
 	NavBotZPSModInterface.SetObjectiveItemUseTarget(receiver);
-	NavBotZPSModInterface.SetObjectiveDetectionRadius(128.0);
+	NavBotZPSModInterface.SetObjectiveDetectionRadius(64.0);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DROP_ITEM);
 }
 
@@ -787,10 +835,8 @@ static void ZPOTerminal_DeliverGas(const char[] output, int caller, int activato
  * Bot action: FIND_ITEM for "buskey"
  * Confirmation: buskey's OnPlayerPickup
  */
-static void ZPOTerminal_FindBusKey(const char[] output, int caller, int activator, float delay)
+static void ZPOTerminal_FindBusKey()
 {
-	LogDebugMessage("Terminal: DEBUG FindBusKey called by entity %d. PlanB %d KeyDelivered %d", caller, s_PlanB, s_BusKeyDelivered);
-
 	if (s_PlanB)
 	{
 		return;
@@ -800,7 +846,7 @@ static void ZPOTerminal_FindBusKey(const char[] output, int caller, int activato
 
 	if (s_BusKeyDelivered)
 	{
-		NavBotZPSModInterface.ResetObjective();
+		ZPOTerminal_FindBusFood();
 		return;
 	}
 
@@ -824,9 +870,9 @@ static void ZPOTerminal_FindBusKey(const char[] output, int caller, int activato
 /**
  * Phase: 9 - DeliverBusKey
  * Summary: Deliver the bus keys to the bus.
- * Entity: item_deliver, trigger_itemreceiver
- * Bot action: DROP_ITEM "buskey" at the selected bus's key receiver
- * Confirmation: receivekey_bus{N}'s OnItemDelivered
+ * Entity: trigger_itemreceiver
+ * Bot action: MOVE_TO_ENTITY on the selected bus's key receiver
+ * Confirmation: buskey removed by the map on delivery
  */
 static void ZPOTerminal_DeliverBusKey(const char[] output, int caller, int activator, float delay)
 {
@@ -845,25 +891,14 @@ static void ZPOTerminal_DeliverBusKey(const char[] output, int caller, int activ
 		return;
 	}
 
-	int item = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "item_deliver", "buskey");
-
-	if (item == INVALID_ENT_REFERENCE)
-	{
-		LogError("zpo_terminal_vf1: Failed to find buskey item_deliver!");
-		return;
-	}
-
 	ZPOTerminal_ChatMsgSurvivors("Take the keys to the bus!");
 
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveItemSearchID("buskey");
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(item);
-	NavBotZPSModInterface.SetObjectiveItemUseTarget(receiver);
-	NavBotZPSModInterface.SetObjectiveDetectionRadius(128.0);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DROP_ITEM);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(receiver);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 }
 
-static void ZPOTerminal_OnBusKeyDelivered(const char[] output, int caller, int activator, float delay)
+static void ZPOTerminal_OnBusKeyDelivered()
 {
 	s_BusKeyDelivered = true;
 
@@ -872,8 +907,89 @@ static void ZPOTerminal_OnBusKeyDelivered(const char[] output, int caller, int a
 		return;
 	}
 
-	ZPOTerminal_ChatMsgSurvivors("The bus has gas and keys, someone bring the food!");
+	ZPOTerminal_FindBusFood();
+}
+
+/**
+ * Phase: 9.1 - FindBusFood
+ * Summary: Find the food box.
+ * Entity: item_deliver
+ * Bot action: FIND_ITEM for "food1"
+ * Confirmation: food1's OnPlayerPickup
+ */
+static void ZPOTerminal_FindBusFood()
+{
+	if (s_BusFoodDelivered)
+	{
+		NavBotZPSModInterface.ResetObjective();
+		return;
+	}
+
+	int food = EntRefToEntIndex(s_BusFoodRef);
+
+	if (food == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_terminal_vf1: Failed to find food1 item_deliver!");
+		return;
+	}
+
+	int owner = GetEntPropEnt(food, Prop_Data, "m_hOwnerEntity");
+
+	if (owner > 0 && owner <= MaxClients)
+	{
+		ZPOTerminal_DeliverBusFood("", food, owner, 0.0);
+		return;
+	}
+
+	HookSingleEntityOutput(food, "OnPlayerPickup", ZPOTerminal_DeliverBusFood, true);
+	ZPOTerminal_ChatMsgSurvivors("Let's get the food to the bus!");
+
 	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveItemSearchID("food1");
+	NavBotZPSModInterface.SetObjectiveDetectionRadius(999999.0);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_FIND_ITEM);
+}
+
+/**
+ * Phase: 9.2 - DeliverBusFood
+ * Summary: Deliver the food box to the bus.
+ * Entity: item_deliver, trigger_itemreceiver
+ * Bot action: DROP_ITEM "food1" at the selected bus's food receiver
+ * Confirmation: food1 removed by the map on delivery
+ */
+static void ZPOTerminal_DeliverBusFood(const char[] output, int caller, int activator, float delay)
+{
+	if (s_PlanB || s_BusFoodDelivered)
+	{
+		return;
+	}
+
+	char name[32];
+	Format(name, sizeof(name), "receivefood_bus%d", s_BusNumber);
+	int receiver = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_itemreceiver", name);
+
+	if (receiver == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_terminal_vf1: Failed to find %s trigger_itemreceiver!", name);
+		return;
+	}
+
+	int food = EntRefToEntIndex(s_BusFoodRef);
+
+	if (food == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_terminal_vf1: Failed to find food1 item_deliver!");
+		return;
+	}
+
+	ZPOTerminal_ChatMsgSurvivors("Take the food to the bus!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveItemSearchID("food1");
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(food);
+	NavBotZPSModInterface.SetObjectiveItemUseTarget(receiver);
+	NavBotZPSModInterface.SetObjectiveDetectionRadius(64.0);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DROP_ITEM);
 }
 
 /**
