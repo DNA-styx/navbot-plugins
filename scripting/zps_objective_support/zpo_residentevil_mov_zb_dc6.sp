@@ -4,12 +4,21 @@
  * NavBot ZPS objective support module for the zpo_residentevil_mov_zb_dc6 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.6.4
+ * Module version: 0.9.8
  * Author: Claude.ai guided by DNA.styx
  *
- * Status:
+ * Status: Phases 0-10 of the map. Natural rounds pass Phases 0-6.4. Phases 7-9.6 written;
+ *         Phase 10 (escape) not written.
  *
  * Issues:
+ *  Phase 3 (Dining Hall B): occasional wipes in the Hive station stairwell (areas 5593/5601/5579).
+ *  Phase 5 (Lasers): 2-3 survivors die in the laser corridor most runs (setpos -4456 6370 -575, area 104/738).
+ *  Phase 7 (Keycard): team wiped by zombies around the Red Queen corridor in both natural test runs
+ *           (areas 104/5570/4123, setpos -4740 6360 -575). High-danger area, not a navmesh fault.
+ *  Phase 9.1 (Utility tunnel): zombies kill survivors at the ladder exit (setpos -5600 5035 -760).
+ *  Phase 9.3 (To the vent): survivors fall to their deaths in area 5759 (setpos -7250 4060 -1190), and
+ *           bots get stuck in the vent-room doorway (setpos -6794 4030 -348, area 6418); cause unknown.
+ *  Phases 9.4-9.6: not yet reached in testing.
  */
 
 // Only Init() and Think() are called from outside this file. Every other
@@ -20,6 +29,7 @@ static int s_ChamberBotUserId;
 static int s_ChamberButtonRef = INVALID_ENT_REFERENCE;
 static float s_flZombieWaitEnd;
 static float s_flNextZombieWait;
+static int s_LastWordsRef = INVALID_ENT_REFERENCE;
 
 void ZPOResidentEvilDC6_Init()
 {
@@ -29,6 +39,7 @@ void ZPOResidentEvilDC6_Init()
 	s_ChamberButtonRef = INVALID_ENT_REFERENCE;
 	s_flZombieWaitEnd = 0.0;
 	s_flNextZombieWait = 0.0;
+	s_LastWordsRef = INVALID_ENT_REFERENCE;
 
 	ZPOResidentEvilDC6_HackPanel();
 }
@@ -37,6 +48,7 @@ void ZPOResidentEvilDC6_Think()
 {
 	ZPOResidentEvilDC6_HoldZombies();
 	ZPOResidentEvilDC6_CheckChamberButton();
+	ZPOResidentEvilDC6_CheckShutdownUnlocked();
 }
 
 // While the train is boarding, keeps every alive zombie bot waiting, including
@@ -76,6 +88,7 @@ static void ZPOResidentEvilDC6_HoldZombies()
 
 static void ZPOResidentEvilDC6_ChatMsgSurvivors(const char[] msg)
 {
+	LogDebugMessage("ResidentEvilDC6: Phase message: %s", msg);
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (IsClientInGame(client) && GetClientTeam(client) == 2)
@@ -347,7 +360,7 @@ static void ZPOResidentEvilDC6_ClearBlast(const char[] output, int caller, int a
  * Summary: Open the Dining Hall B door.
  * Entity: func_button, func_door
  * Bot action: USE_BUTTON
- * Confirmation: The Dining Hall B doors start to open.
+ * Confirmation: The Dining Hall B doors are fully open.
  */
 static void ZPOResidentEvilDC6_DiningHall(const char[] output, int caller, int activator, float delay)
 {
@@ -372,7 +385,7 @@ static void ZPOResidentEvilDC6_DiningHall(const char[] output, int caller, int a
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
-	HookSingleEntityOutput(door, "OnOpen", ZPOResidentEvilDC6_ChamberDoors, true);
+	HookSingleEntityOutput(door, "OnFullyOpen", ZPOResidentEvilDC6_ChamberDoors, true);
 }
 
 /**
@@ -506,14 +519,468 @@ static void ZPOResidentEvilDC6_CheckChamberButton()
 
 /**
  * Phase: 5.1 - Survive attack
- * Summary: Roam while the laser defense runs.
- * Entity: none
- * Bot action: None (ResetObjective)
- * Confirmation: none yet (last phase).
+ * Summary: Hold in the security room while the laser defense runs.
+ * Entity: func_door_rotating
+ * Bot action: MOVETO
+ * Confirmation: The Red Queen chamber door starts to open.
  */
 static void ZPOResidentEvilDC6_SurviveAttack(const char[] output, int caller, int activator, float delay)
 {
-	ZPOResidentEvilDC6_ChatMsgSurvivors("Lasers! Survive the attack!");
+	int door = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_door_rotating", "redqueen_door2");
+
+	if (door == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_door_rotating! Name: redqueen_door2");
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Lasers! Hold the security room!");
+
+	// Security room hold point (DNA.styx: setpos -4098.32 6384.93 -511.97 eye height)
+	float goal[3] = { -4098.32, 6384.93, -575.0 };
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
+	HookSingleEntityOutput(door, "OnOpen", ZPOResidentEvilDC6_EnterChamber, true);
+}
+
+/**
+ * Phase: 6 - Enter chamber
+ * Summary: Move to the Red Queen hatch.
+ * Entity: info_beacon, trigger_once
+ * Bot action: MOVE_TO_ENTITY
+ * Confirmation: A survivor reaches the hatch.
+ */
+static void ZPOResidentEvilDC6_EnterChamber(const char[] output, int caller, int activator, float delay)
+{
+	int beacon = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "info_beacon", "rqb");
+
+	if (beacon == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find info_beacon! Name: rqb");
+		return;
+	}
+
+	int trigger = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_once", "hatch_doors_open_trigger");
+
+	if (trigger == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find trigger_once! Name: hatch_doors_open_trigger");
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Chamber is open, get to the Red Queen!");
 
 	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(beacon);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
+	HookSingleEntityOutput(trigger, "OnTrigger", ZPOResidentEvilDC6_WaitForEMP, true);
+}
+
+/**
+ * Phase: 6.1 - Wait for EMP
+ * Summary: Roam until the EMP button appears.
+ * Entity: point_template
+ * Bot action: None (objective cleared)
+ * Confirmation: The EMP button is spawned.
+ */
+static void ZPOResidentEvilDC6_WaitForEMP(const char[] output, int caller, int activator, float delay)
+{
+	int temp = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "point_template", "pb_temp");
+
+	if (temp == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find point_template! Name: pb_temp");
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Hold on, the Red Queen is rising!");
+
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_NONE);
+	NavBotZPSModInterface.ResetObjective();
+	HookSingleEntityOutput(temp, "OnEntitySpawned", ZPOResidentEvilDC6_InstallEMP, true);
+}
+
+/**
+ * Phase: 6.2 - Install EMP
+ * Summary: Install the EMP device.
+ * Entity: func_button
+ * Bot action: USE_BUTTON
+ * Confirmation: The EMP button is pressed.
+ */
+static void ZPOResidentEvilDC6_InstallEMP(const char[] output, int caller, int activator, float delay)
+{
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "part_button");
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_button! Name: part_button");
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Install the EMP device!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveUseButton(button);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_WaitForShutdown, true);
+}
+
+/**
+ * Phase: 6.3 - Wait for shutdown
+ * Summary: Roam until the deactivate button unlocks.
+ * Entity: func_button
+ * Bot action: None (objective cleared)
+ * Confirmation: The deactivate button is unlocked.
+ */
+static void ZPOResidentEvilDC6_WaitForShutdown(const char[] output, int caller, int activator, float delay)
+{
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "redqueens_last_words");
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_button! Name: redqueens_last_words");
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("EMP installed, wait for the Red Queen!");
+
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_NONE);
+	NavBotZPSModInterface.ResetObjective();
+	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_FindKeycard, true);
+	s_LastWordsRef = EntIndexToEntRef(button);
+}
+
+static void ZPOResidentEvilDC6_CheckShutdownUnlocked()
+{
+	if (s_LastWordsRef == INVALID_ENT_REFERENCE)
+	{
+		return;
+	}
+
+	int button = EntRefToEntIndex(s_LastWordsRef);
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		s_LastWordsRef = INVALID_ENT_REFERENCE;
+		return;
+	}
+
+	if (GetEntProp(button, Prop_Data, "m_bLocked") != 0)
+	{
+		return;
+	}
+
+	s_LastWordsRef = INVALID_ENT_REFERENCE;
+	ZPOResidentEvilDC6_ShutdownRedQueen(button);
+}
+
+/**
+ * Phase: 6.4 - Shutdown Red Queen
+ * Summary: Deactivate the Red Queen.
+ * Entity: func_button
+ * Bot action: USE_BUTTON
+ * Confirmation: The deactivate button is pressed.
+ */
+static void ZPOResidentEvilDC6_ShutdownRedQueen(int button)
+{
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Shut down the Red Queen!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveUseButton(button);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+}
+
+/**
+ * Phase: 7 - Find keycard
+ * Summary: Find the utility access keycard.
+ * Entity: func_button
+ * Bot action: USE_BUTTON
+ * Confirmation: The keycard is picked up.
+ */
+static void ZPOResidentEvilDC6_FindKeycard(const char[] output, int caller, int activator, float delay)
+{
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "keycard_button");
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_button! Name: keycard_button");
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Red Queen is down, find the utility keycard!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveUseButton(button);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_KeycardFound, true);
+}
+
+/**
+ * Phase: 7.1 - Keycard found
+ * Summary: Wait for the reactivate button to unlock (map unlocks it 2 s after the keycard).
+ * Entity: none
+ * Bot action: None (objective cleared)
+ * Confirmation: 2.5 s timer.
+ */
+static void ZPOResidentEvilDC6_KeycardFound(const char[] output, int caller, int activator, float delay)
+{
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Keycard found!");
+
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_NONE);
+	NavBotZPSModInterface.ResetObjective();
+	CreateTimer(2.5, ZPOResidentEvilDC6_ReactivatePower, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+/**
+ * Phase: 8 - Reactivate power
+ * Summary: Restore power at the Red Queen console.
+ * Entity: func_button
+ * Bot action: USE_BUTTON
+ * Confirmation: The reactivate button is pressed.
+ */
+static Action ZPOResidentEvilDC6_ReactivatePower(Handle timer)
+{
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "reactivate");
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_button! Name: reactivate");
+		return Plugin_Stop;
+	}
+
+	// Round restarted before the timer fired: the button is locked again.
+	if (GetEntProp(button, Prop_Data, "m_bLocked") != 0)
+	{
+		return Plugin_Stop;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Restore power at the console!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveUseButton(button);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_PowerRestored, true);
+
+	return Plugin_Stop;
+}
+
+/**
+ * Phase: 8.1 - Power restored
+ * Summary: Wait for the utility hatch to unlock (map unlocks it 1.5 s after the press).
+ * Entity: none
+ * Bot action: None (objective cleared)
+ * Confirmation: 2 s timer.
+ */
+static void ZPOResidentEvilDC6_PowerRestored(const char[] output, int caller, int activator, float delay)
+{
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Power restored, the utility hatch is opening!");
+
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_NONE);
+	NavBotZPSModInterface.ResetObjective();
+	CreateTimer(2.0, ZPOResidentEvilDC6_GoToHatch, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+// MOVETO a trigger's origin and advance when it is touched.
+static bool ZPOResidentEvilDC6_MoveToTrigger(int trigger, const char[] msg, EntityOutput callback)
+{
+	if (trigger == INVALID_ENT_REFERENCE)
+	{
+		return false;
+	}
+
+	float goal[3];
+	GetEntPropVector(trigger, Prop_Data, "m_vecAbsOrigin", goal);
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors(msg);
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
+	HookSingleEntityOutput(trigger, "OnStartTouch", callback, true);
+	return true;
+}
+
+/**
+ * Phase: 9 - Open the utility hatch
+ * Summary: Open the utility hatch (use-opens floor hatch, way7) with an Open input.
+ * Entity: func_door_rotating
+ * Bot action: None (module opens the hatch)
+ * Confirmation: The hatch is fully open.
+ */
+static Action ZPOResidentEvilDC6_GoToHatch(Handle timer)
+{
+	int hatch = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_door_rotating", "utility_hatch");
+
+	// Round restarted before the timer fired: the hatch is locked again.
+	if (hatch == INVALID_ENT_REFERENCE || GetEntProp(hatch, Prop_Data, "m_bLocked") != 0)
+	{
+		return Plugin_Stop;
+	}
+
+	// Bots pressing the floor hatch stand in its swing and get crushed, so open it here.
+	ZPOResidentEvilDC6_ChatMsgSurvivors("The utility hatch is opening!");
+
+	HookSingleEntityOutput(hatch, "OnFullyOpen", ZPOResidentEvilDC6_DropThroughHatch, true);
+	AcceptEntityInput(hatch, "Open");
+
+	return Plugin_Stop;
+}
+
+/**
+ * Phase: 9.0.1 - Drop through the hatch
+ * Summary: Drop through the open utility hatch. A 40 s map timer then closes it.
+ * Entity: trigger_multiple
+ * Bot action: MOVETO
+ * Confirmation: A player touches pre_queen_trigger.
+ */
+static void ZPOResidentEvilDC6_DropThroughHatch(const char[] output, int caller, int activator, float delay)
+{
+	int trigger = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_multiple", "pre_queen_trigger");
+
+	if (!ZPOResidentEvilDC6_MoveToTrigger(trigger, "Through the utility hatch, quickly!", ZPOResidentEvilDC6_UtilityTunnel))
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find trigger_multiple! Name: pre_queen_trigger");
+	}
+}
+
+/**
+ * Phase: 9.1 - Utility tunnel
+ * Summary: Follow the tunnel to the next marker (way7b).
+ * Entity: trigger_once
+ * Bot action: MOVETO
+ * Confirmation: A player touches util_sp_trigger.
+ */
+static void ZPOResidentEvilDC6_UtilityTunnel(const char[] output, int caller, int activator, float delay)
+{
+	int trigger = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_once", "util_sp_trigger");
+
+	if (!ZPOResidentEvilDC6_MoveToTrigger(trigger, "Follow the utility tunnel!", ZPOResidentEvilDC6_ToOffice))
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find trigger_once! Name: util_sp_trigger");
+	}
+}
+
+/**
+ * Phase: 9.2 - To the office
+ * Summary: Move to the next marker (way7c).
+ * Entity: trigger_once (hammerid 1274442)
+ * Bot action: MOVETO
+ * Confirmation: A player touches the trigger.
+ */
+static void ZPOResidentEvilDC6_ToOffice(const char[] output, int caller, int activator, float delay)
+{
+	int trigger = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "trigger_once", 1274442);
+
+	if (!ZPOResidentEvilDC6_MoveToTrigger(trigger, "Keep moving!", ZPOResidentEvilDC6_ToVent))
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find trigger_once! Hammer ID: 1274442");
+	}
+}
+
+/**
+ * Phase: 9.3 - To the vent
+ * Summary: Move to the vent marker (way7d).
+ * Entity: trigger_once (hammerid 1366125)
+ * Bot action: MOVETO
+ * Confirmation: A player touches the trigger.
+ */
+static void ZPOResidentEvilDC6_ToVent(const char[] output, int caller, int activator, float delay)
+{
+	int trigger = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "trigger_once", 1366125);
+
+	if (trigger == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find trigger_once! Hammer ID: 1366125");
+		return;
+	}
+
+	// The trigger origin (-6776.5 4032.5 -306) is in the doorway, 42 units above the floor, and
+	// bots stopped just short of it and got stuck. Aim at the floor of the room beyond (nav area 4854).
+	float goal[3] = { -6700.0, 4032.0, -348.0 };
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Head for the vent!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
+	HookSingleEntityOutput(trigger, "OnStartTouch", ZPOResidentEvilDC6_BreakVent, true);
+}
+
+/**
+ * Phase: 9.4 - Break the vent
+ * Summary: Break the vent cover (OFV_BR).
+ * Entity: func_breakable
+ * Bot action: DESTROY_ENTITY
+ * Confirmation: The vent cover breaks (skipped if already broken).
+ */
+static void ZPOResidentEvilDC6_BreakVent(const char[] output, int caller, int activator, float delay)
+{
+	int vent = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_breakable", "OFV_BR");
+
+	if (vent == INVALID_ENT_REFERENCE)
+	{
+		ZPOResidentEvilDC6_ToExitHatch("", INVALID_ENT_REFERENCE, INVALID_ENT_REFERENCE, 0.0);
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Break the vent cover!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(vent);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DESTROY_ENTITY);
+	HookSingleEntityOutput(vent, "OnBreak", ZPOResidentEvilDC6_ToExitHatch, true);
+}
+
+/**
+ * Phase: 9.5 - To the exit hatch
+ * Summary: Climb up to the exit hatch under the lab.
+ * Entity: func_door_rotating
+ * Bot action: MOVETO (trigger at the hatch opens it)
+ * Confirmation: The exit hatch opens.
+ */
+static void ZPOResidentEvilDC6_ToExitHatch(const char[] output, int caller, int activator, float delay)
+{
+	int exitdoor = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_door_rotating", "exit");
+
+	if (exitdoor == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_door_rotating! Name: exit");
+		return;
+	}
+
+	// Opening trigger for the exit hatch (trigger_once, hammerid not used: fixed position).
+	float goal[3] = { -4939.0, 1757.0, -608.0 };
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Get to the exit hatch!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
+	HookSingleEntityOutput(exitdoor, "OnOpen", ZPOResidentEvilDC6_GetTVirus, true);
+}
+
+/**
+ * Phase: 9.6 - Get the T-virus
+ * Summary: Take the T-virus.
+ * Entity: func_button
+ * Bot action: USE_BUTTON
+ * Confirmation: The T-virus button is pressed.
+ */
+static void ZPOResidentEvilDC6_GetTVirus(const char[] output, int caller, int activator, float delay)
+{
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "T-virus");
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_residentevil_mov_zb_dc6: Failed to find func_button! Name: T-virus");
+		return;
+	}
+
+	ZPOResidentEvilDC6_ChatMsgSurvivors("Get the T-virus!");
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveUseButton(button);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+	HookSingleEntityOutput(button, "OnPressed", ZPOResidentEvilDC6_ClearObjective, true);
 }
