@@ -33,6 +33,11 @@ enum ZPOMap
 	MAP_ZPO_AQUATICA,
 	MAP_ZPO_NESTS_V5,
 	MAP_ZPO_DARKCULT_V28,
+	MAP_ZPO_SPACESTATION_B7,
+	MAP_ZPO_DEADANDBREAKFAST_R4A,
+	MAP_ZPO_ATHENAEUM_V31,
+	MAP_ZPO_SPACEDEAD_B4,
+	MAP_ZPO_QUARENTENA_DC_V3,
 }
 
 static ZPOMap s_detectedMap = MAP_UNKNOWN;
@@ -160,6 +165,26 @@ void DetectObjectiveMap()
 	else if (strcmp(map, "zpo_darkcult_v28") == 0)
 	{
 		s_detectedMap = MAP_ZPO_DARKCULT_V28;
+	}
+	else if (strcmp(map, "zpo_spacestation_b7") == 0)
+	{
+		s_detectedMap = MAP_ZPO_SPACESTATION_B7;
+	}
+	else if (strcmp(map, "zpo_deadandbreakfast_r4a") == 0)
+	{
+		s_detectedMap = MAP_ZPO_DEADANDBREAKFAST_R4A;
+	}
+	else if (strcmp(map, "zpo_athenaeum_v31") == 0)
+	{
+		s_detectedMap = MAP_ZPO_ATHENAEUM_V31;
+	}
+	else if (strcmp(map, "zpo_spacedead_b4") == 0)
+	{
+		s_detectedMap = MAP_ZPO_SPACEDEAD_B4;
+	}
+	else if (strcmp(map, "zpo_quarentena_dc_v3") == 0)
+	{
+		s_detectedMap = MAP_ZPO_QUARENTENA_DC_V3;
 	}
 	else
 	{
@@ -293,6 +318,26 @@ void InitObjectives()
 		case MAP_ZPO_DARKCULT_V28:
 		{
 			ZPODarkcultV28_Init();
+		}
+		case MAP_ZPO_SPACESTATION_B7:
+		{
+			ZPOSpacestationB7_Init();
+		}
+		case MAP_ZPO_DEADANDBREAKFAST_R4A:
+		{
+			ZPODeadAndBreakfastR4a_Init();
+		}
+		case MAP_ZPO_ATHENAEUM_V31:
+		{
+			ZPOAthenaeumV31_Init();
+		}
+		case MAP_ZPO_SPACEDEAD_B4:
+		{
+			ZPOSpacedeadB4_Init();
+		}
+		case MAP_ZPO_QUARENTENA_DC_V3:
+		{
+			ZPOQuarentenaDcV3_Init();
 		}
 		default:
 		{
