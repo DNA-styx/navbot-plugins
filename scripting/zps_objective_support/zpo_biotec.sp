@@ -6,10 +6,102 @@ static bool s_FoundKeys;
 static bool s_LabChamberPressed;
 static bool s_LabDoorHacked;
 static int s_LabDoorTrigger;
+static bool s_DeliveringAntiVirus;
+static bool s_AntiVirusCarried;
+static int s_AntiVirus;
+static int s_AntiVirusContainer;
 
 static float ZPOBiotec_GetDetectionRadius()
 {
 	return g_DetectionRadius * 2.0;
+}
+
+static void ZPOBiotec_OnHelipadLockdownPressed(const char[] output, int caller, int activator, float delay)
+{
+	// The helicopter only lands once survivors hold the helipad and it is clear of zombies.
+	int trigger = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_multiple", "fhh");
+
+	if (trigger == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_biotec: Failed to find the helipad trigger_multiple!");
+		return;
+	}
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(trigger);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
+}
+
+static void ZPOBiotec_OnAntiVirusDelivered()
+{
+	// The map unlocks the alarm button 3.5 seconds after delivery, bots retry the button until it unlocks.
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "bua");
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_biotec: Failed to find the helipad alarm func_button!");
+		return;
+	}
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveUseButton(button);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
+	HookSingleEntityOutput(button, "OnPressed", ZPOBiotec_OnHelipadLockdownPressed, true);
+}
+
+static void ZPOBiotec_SetAntiVirusObjective()
+{
+	int antivirus = EntRefToEntIndex(s_AntiVirus);
+	int container = EntRefToEntIndex(s_AntiVirusContainer);
+
+	if (antivirus == INVALID_ENT_REFERENCE || container == INVALID_ENT_REFERENCE)
+	{
+		return;
+	}
+
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveItemSearchID("anti-virus");
+
+	if (!s_AntiVirusCarried)
+	{
+		// A drop that misses the container leaves the anti-virus on the floor, pick it up again.
+		NavBotZPSModInterface.SetObjectiveDetectionRadius(999999.0);
+		NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_FIND_ITEM);
+		return;
+	}
+
+	NavBotZPSModInterface.SetObjectiveItemUseTarget(container);
+	// The anti-virus has no itemid, the target entity lets the carrier recognise it in its inventory.
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(antivirus);
+	NavBotZPSModInterface.SetObjectiveDetectionRadius(80.0);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DROP_ITEM);
+}
+
+static void ZPOBiotec_OnHelicopterArrived(const char[] output, int caller, int activator, float delay)
+{
+	// The anti-virus container is only enabled once the helicopter arrives.
+	// Its receiver trigger is off-center, the anti-virus model in the container marks its middle.
+	int container = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_dynamic", "avc");
+
+	if (container == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_biotec: Failed to find the anti-virus container prop_dynamic!");
+		return;
+	}
+
+	int antivirus = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "item_deliver", "anti-virus");
+
+	if (antivirus == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_biotec: Failed to find the anti-virus item_deliver!");
+		return;
+	}
+
+	s_AntiVirus = EntIndexToEntRef(antivirus);
+	s_AntiVirusContainer = EntIndexToEntRef(container);
+	s_AntiVirusCarried = GetEntPropEnt(antivirus, Prop_Send, "m_hOwner") != INVALID_ENT_REFERENCE;
+	s_DeliveringAntiVirus = true;
+	ZPOBiotec_SetAntiVirusObjective();
 }
 
 static void ZPOBiotec_OnHelipadDoorOpened(const char[] output, int caller, int activator, float delay)
@@ -19,6 +111,16 @@ static void ZPOBiotec_OnHelipadDoorOpened(const char[] output, int caller, int a
 	float helipad[3] = { -2305.0, -1648.0, 256.0 };
 	NavBotZPSModInterface.SetObjectiveMoveGoal(helipad);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
+
+	int track = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "path_track", "t5");
+
+	if (track == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_biotec: Failed to find the helicopter arrival path_track!");
+		return;
+	}
+
+	HookSingleEntityOutput(track, "OnPass", ZPOBiotec_OnHelicopterArrived, true);
 }
 
 static void ZPOBiotec_OnAntiVirusTaken(const char[] output, int caller, int activator, float delay)
@@ -45,8 +147,11 @@ static void ZPOBiotec_OnAntiVirusKeypadPressed(const char[] output, int caller, 
 
 	if (entity != INVALID_ENT_REFERENCE)
 	{
-		// TO-DO
 		HookSingleEntityOutput(entity, "OnItemTaken", ZPOBiotec_OnAntiVirusTaken, true);
+		NavBotZPSModInterface.ResetObjective();
+		NavBotZPSModInterface.SetObjectiveItemSearchID("anti-virus");
+		NavBotZPSModInterface.SetObjectiveDetectionRadius(ZPOBiotec_GetDetectionRadius());
+		NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_FIND_ITEM);
 	}
 }
 
@@ -130,12 +235,18 @@ static void ZPOBiotec_OnSecurityRoomKeyboardPressed(const char[] output, int cal
 	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
 
-	int entity = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_door", "dld");
+	// 'dld' is shared by many doors and OnUser1 fires 45 seconds before they open.
+	// Wait for the bottom leaf of the lab door, which opens slowly upwards, to fully open.
+	const int hammerid = 776905;
+	int entity = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_door", hammerid);
 
-	if (entity != INVALID_ENT_REFERENCE)
+	if (entity == INVALID_ENT_REFERENCE)
 	{
-		HookSingleEntityOutput(entity, "OnUser1", ZPOBiotec_OnLockdownDisabled, true);
+		LogError("zpo_biotec: Failed to find the lab lockdown func_door! Hammer ID: %i", hammerid);
+		return;
 	}
+
+	HookSingleEntityOutput(entity, "OnFullyOpen", ZPOBiotec_OnLockdownDisabled, true);
 }
 
 static void ZPOBiotec_OnSecurityRoomKeypadPressed(const char[] output, int caller, int activator, float delay)
@@ -153,7 +264,7 @@ static void ZPOBiotec_OnSecurityRoomKeypadPressed(const char[] output, int calle
 	HookSingleEntityOutput(button, "OnPressed", ZPOBiotec_OnSecurityRoomKeyboardPressed, true);
 }
 
-static void ZPOBiotec_OnPowerSwitchPressed(const char[] output, int caller, int activator, float delay)
+static void ZPOBiotec_OnControlRoomKeypadUnlocked(const char[] output, int caller, int activator, float delay)
 {
 	const int hammerid = 98827;
 	int button = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_button", hammerid);
@@ -168,6 +279,23 @@ static void ZPOBiotec_OnPowerSwitchPressed(const char[] output, int caller, int 
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
 	HookSingleEntityOutput(button, "OnPressed", ZPOBiotec_OnSecurityRoomKeypadPressed, true);
+}
+
+static void ZPOBiotec_OnPowerSwitchPressed(const char[] output, int caller, int activator, float delay)
+{
+	// The control room button stays locked for 30 seconds while the computers reboot.
+	// The map fires FireUser2 on its keypad model at the same moment it unlocks the button.
+	const int hammerid = 98778;
+	int keypad = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "prop_dynamic", hammerid);
+
+	if (keypad == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_biotec: Failed to find the control room keypad prop_dynamic! Hammer ID: %i", hammerid);
+		return;
+	}
+
+	NavBotZPSModInterface.ResetObjective();
+	HookSingleEntityOutput(keypad, "OnUser2", ZPOBiotec_OnControlRoomKeypadUnlocked, true);
 }
 
 static void ZPOBiotec_OnBasementFenceDoorOpen(const char[] output, int caller, int activator, float delay)
@@ -267,9 +395,36 @@ static void ZPOBiotec_CheckLabDoorHacked()
 	}
 }
 
+static void ZPOBiotec_CheckAntiVirusDelivery()
+{
+	if (!s_DeliveringAntiVirus)
+	{
+		return;
+	}
+
+	int antivirus = EntRefToEntIndex(s_AntiVirus);
+
+	// The map removes the anti-virus once it is delivered.
+	if (antivirus == INVALID_ENT_REFERENCE)
+	{
+		s_DeliveringAntiVirus = false;
+		ZPOBiotec_OnAntiVirusDelivered();
+		return;
+	}
+
+	bool carried = GetEntPropEnt(antivirus, Prop_Send, "m_hOwner") != INVALID_ENT_REFERENCE;
+
+	if (carried != s_AntiVirusCarried)
+	{
+		s_AntiVirusCarried = carried;
+		ZPOBiotec_SetAntiVirusObjective();
+	}
+}
+
 void ZPOBiotec_Think()
 {
 	ZPOBiotec_CheckLabDoorHacked();
+	ZPOBiotec_CheckAntiVirusDelivery();
 }
 
 void ZPOBiotec_Init()
@@ -278,6 +433,7 @@ void ZPOBiotec_Init()
 	s_FoundKeys = false;
 	s_LabChamberPressed = false;
 	s_LabDoorHacked = false;
+	s_DeliveringAntiVirus = false;
 
 	NavBotZPSModInterface.SetObjectiveItemSearchID("keys");
 	NavBotZPSModInterface.SetObjectiveDetectionRadius(ZPOBiotec_GetDetectionRadius());
