@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_subway map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.1.3
+ * Module version: 0.1.7
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -141,9 +141,9 @@ static void ZPOSubway_PowerFirstGenerator(const char[] output, int caller, int a
 
 /**
  * Phase: 3 - Wait for generator
- * Summary: Hold at the cargo door while the generator powers up.
+ * Summary: Hold near the cargo door while the generator powers up.
  * Entity: func_door
- * Bot action: MOVE_TO_ENTITY
+ * Bot action: MOVETO
  * Confirmation: The cargo door is fully open.
  */
 static void ZPOSubway_WaitForGenerator(const char[] output, int caller, int activator, float delay)
@@ -159,9 +159,12 @@ static void ZPOSubway_WaitForGenerator(const char[] output, int caller, int acti
 		return;
 	}
 
+	float goal[3] = { -596.1, -1183.9, -944.0 };
+
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(door);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	CanAllBotsReachGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
 	HookSingleEntityOutput(door, "OnFullyOpen", ZPOSubway_PowerSecondGenerator, true);
 }
 
@@ -341,22 +344,13 @@ static void ZPOSubway_PowerTrain(const char[] output, int caller, int activator,
 /**
  * Phase: 9 - Board train
  * Summary: Board the train and wait for it to leave.
- * Entity: prop_dynamic, path_track
- * Bot action: MOVE_TO_ENTITY
+ * Entity: path_track
+ * Bot action: MOVETO
  * Confirmation: The train reaches the end of its track.
  */
 static void ZPOSubway_BoardTrain(const char[] output, int caller, int activator, float delay)
 {
 	ZPOSubway_ChatMsgSurvivors("Train powering up! Get on board!");
-
-	const int seatHammerid = 1493767;
-	int seat = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "prop_dynamic", seatHammerid);
-
-	if (seat == INVALID_ENT_REFERENCE)
-	{
-		LogError("zpo_subway: Failed to find Train_Props seat prop_dynamic! Hammer ID: %i", seatHammerid);
-		return;
-	}
 
 	const int trackHammerid = 810647;
 	int track = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "path_track", trackHammerid);
@@ -367,9 +361,12 @@ static void ZPOSubway_BoardTrain(const char[] output, int caller, int activator,
 		return;
 	}
 
+	float goal[3] = { 335.4, 108.7, -387.4 };
+
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(seat);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	CanAllBotsReachGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
 	HookSingleEntityOutput(track, "OnPass", ZPOSubway_OpenTunnel, true);
 }
 
