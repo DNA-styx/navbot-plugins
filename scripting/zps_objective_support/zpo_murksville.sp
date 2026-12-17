@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_murksville map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.16.5
+ * Module version: 0.16.6
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: usable
@@ -286,6 +286,14 @@ static void ZPOMurksville_UnlockGasGate(const char[] output, int caller, int act
 		return;
 	}
 
+	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "gasButton");
+
+	if (button == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_murksville: Failed to find gasButton!");
+		return;
+	}
+
 	ZPOMurksville_ChatMsgSurvivors("Got the keys, unlock the gas gate!");
 
 	NavBotZPSModInterface.ResetObjective();
@@ -295,6 +303,7 @@ static void ZPOMurksville_UnlockGasGate(const char[] output, int caller, int act
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_ITEM);
 
 	HookSingleEntityOutput(door, "OnFullyOpen", ZPOMurksville_Refuel, true);
+	HookSingleEntityOutput(button, "OnPressed", ZPOMurksville_BoardBoat, true);
 }
 
 /**
@@ -302,15 +311,15 @@ static void ZPOMurksville_UnlockGasGate(const char[] output, int caller, int act
  * Summary: Start refuelling.
  * Entity: func_button
  * Bot action: USE_BUTTON
- * Confirmation: the gas button's OnPressed output
+ * Confirmation: the gas button's OnPressed output (hooked in Phase 7a)
  */
 static void ZPOMurksville_Refuel(const char[] output, int caller, int activator, float delay)
 {
+	// The map kills gasButton when refuelling starts.
 	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "gasButton");
 
 	if (button == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_murksville: Failed to find gasButton!");
 		return;
 	}
 
@@ -319,8 +328,6 @@ static void ZPOMurksville_Refuel(const char[] output, int caller, int activator,
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
-
-	HookSingleEntityOutput(button, "OnPressed", ZPOMurksville_BoardBoat, true);
 }
 
 /**
