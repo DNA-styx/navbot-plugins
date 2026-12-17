@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_facility_a9 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.6.2
+ * Module version: 0.6.3
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -210,9 +210,17 @@ static void ZPOFacilityA9_ElevatorKeypad(const char[] output, int caller, int ac
 {
 	int keypad = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "momentary_rot_button", "CLNumPad4");
 
+	// The keypad is removed once its code is entered.
 	if (keypad == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_facility_a9: Failed to find CLNumPad4 momentary_rot_button!");
+		// The hack counter is removed once the hack completes.
+		if (FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "math_counter", "HackCounter1") == INVALID_ENT_REFERENCE)
+		{
+			ZPOFacilityA9_ClimbToSurface("", INVALID_ENT_REFERENCE, INVALID_ENT_REFERENCE, 0.0);
+			return;
+		}
+
+		ZPOFacilityA9_HackElevator("", INVALID_ENT_REFERENCE, INVALID_ENT_REFERENCE, 0.0);
 		return;
 	}
 
