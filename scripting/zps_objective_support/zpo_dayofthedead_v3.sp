@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_dayofthedead_v3 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.3.5
+ * Module version: 0.3.6
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: Usable
@@ -186,7 +186,7 @@ static void ZPODayOfTheDeadV3_OnIEDFound(const char[] output, int caller, int ac
  */
 static void ZPODayOfTheDeadV3_OnIEDArmed(const char[] output, int caller, int activator, float delay)
 {
-	float goal[3] = { 3571.462158, -131.787628, -939.968750 };
+	float goal[3] = { 3571.5, -131.8, -940.0 };
 
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
@@ -232,7 +232,7 @@ static void ZPODayOfTheDeadV3_OnIEDPlanted(const char[] output, int caller, int 
  * Phase: 8 - FuelHelicopter
  * Entity: func_button
  * Bot action: USE_BUTTON
- * Confirmation: the button's OnPressed output starts a 30s timer for the on-screen countdown
+ * Confirmation: the train's OnUser1 output (added by Stripper) when the countdown starts
  */
 static void ZPODayOfTheDeadV3_OnKeysFound(const char[] output, int caller, int activator, float delay)
 {
@@ -248,12 +248,15 @@ static void ZPODayOfTheDeadV3_OnKeysFound(const char[] output, int caller, int a
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
 
-	HookSingleEntityOutput(button, "OnPressed", ZPODayOfTheDeadV3_OnFueled, true);
-}
+	int train = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_tracktrain", "Chopper_Train");
 
-static void ZPODayOfTheDeadV3_OnFueled(const char[] output, int caller, int activator, float delay)
-{
-	CreateTimer(30.0, ZPODayOfTheDeadV3_OnCountdownTimer);
+	if (train == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_dayofthedead_v3: Failed to find Chopper_Train func_tracktrain!");
+		return;
+	}
+
+	HookSingleEntityOutput(train, "OnUser1", ZPODayOfTheDeadV3_OnCountdownStarted, true);
 }
 
 /**
@@ -262,7 +265,7 @@ static void ZPODayOfTheDeadV3_OnFueled(const char[] output, int caller, int acti
  * Bot action: MOVETO
  * Confirmation: none - terminal phase, objective is not reset
  */
-static void ZPODayOfTheDeadV3_OnCountdownTimer(Handle timer, any data)
+static void ZPODayOfTheDeadV3_OnCountdownStarted(const char[] output, int caller, int activator, float delay)
 {
 	float goal[3] = { -31.0, -213.0, 160.0 };
 
