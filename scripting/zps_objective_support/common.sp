@@ -38,6 +38,7 @@ enum ZPOMap
 	MAP_ZPO_ATHENAEUM_V31,
 	MAP_ZPO_SPACEDEAD_B4,
 	MAP_ZPO_QUARENTENA_DC_V3,
+	MAP_ZPO_TRAINESCAPE_V5B_FIX,
 }
 
 static ZPOMap s_detectedMap = MAP_UNKNOWN;
@@ -185,6 +186,10 @@ void DetectObjectiveMap()
 	else if (strcmp(map, "zpo_quarentena_dc_v3") == 0)
 	{
 		s_detectedMap = MAP_ZPO_QUARENTENA_DC_V3;
+	}
+	else if (strcmp(map, "zpo_trainescape_v5b_fix") == 0)
+	{
+		s_detectedMap = MAP_ZPO_TRAINESCAPE_V5B_FIX;
 	}
 	else
 	{
@@ -338,6 +343,10 @@ void InitObjectives()
 		case MAP_ZPO_QUARENTENA_DC_V3:
 		{
 			ZPOQuarentenaDcV3_Init();
+		}
+		case MAP_ZPO_TRAINESCAPE_V5B_FIX:
+		{
+			ZPOTrainescape_Init();
 		}
 		default:
 		{
