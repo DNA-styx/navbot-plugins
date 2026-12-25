@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_tommipanic_zb_v12 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.4.2
+ * Module version: 0.8.2
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: Unusable
@@ -16,8 +16,8 @@
 // function is static void.
 
 static const char s_SupplyButtons[][] = {
-	"battery1", "cable1", "cable2", "gas1", "gas2", "map1", "map2",
-	"supplies1", "supplies2", "supplies3", "boatb"
+	"map1", "supplies2", "battery1", "supplies3", "gas1", "gas2",
+	"cable2", "cable1", "supplies1", "map2", "boatb"
 };
 
 void ZPOTommiPanic_Init()
@@ -132,72 +132,63 @@ static void ZPOTommiPanic_GoToRooftops(const char[] output, int caller, int acti
 
 /**
  * Phase: 3 - Barrels
- * Summary: Wait for the barrels by the pool to explode.
- * Entity: prop_physics_override, prop_physics_multiplayer
- * Bot action: MOVE_TO_ENTITY (hold on the roof)
- * Confirmation: Either barrel breaks.
+ * Summary: Hold on the roof until the pool barrels explode.
+ * Entity: func_breakable, env_soundscape
+ * Bot action: MOVE_TO_ENTITY
+ * Confirmation: The pool debris breaks.
  */
 static void ZPOTommiPanic_WaitForBarrels(const char[] output, int caller, int activator, float delay)
 {
-	int barrel1 = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_physics_override", "pool explosives");
-	int barrel2 = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_physics_override", "pool explosives2");
+	const int hammerid = 722436;
+	int debris = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_breakable", hammerid);
 
-	if (barrel1 == INVALID_ENT_REFERENCE && barrel2 == INVALID_ENT_REFERENCE)
+	if (debris == INVALID_ENT_REFERENCE)
 	{
-		ZPOTommiPanic_JumpInPool("", INVALID_ENT_REFERENCE, INVALID_ENT_REFERENCE, 0.0);
+		ZPOTommiPanic_DestroyPadlock("", INVALID_ENT_REFERENCE, INVALID_ENT_REFERENCE, 0.0);
 		return;
 	}
 
-	if (barrel1 != INVALID_ENT_REFERENCE)
-	{
-		HookSingleEntityOutput(barrel1, "OnBreak", ZPOTommiPanic_JumpInPool, true);
-	}
+	int roof = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "env_soundscape", "ss_roof");
 
-	if (barrel2 != INVALID_ENT_REFERENCE)
+	if (roof == INVALID_ENT_REFERENCE)
 	{
-		HookSingleEntityOutput(barrel2, "OnBreak", ZPOTommiPanic_JumpInPool, true);
-	}
-
-	const int hammerid = 3096;
-	int crate = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "prop_physics_multiplayer", hammerid);
-
-	if (crate == INVALID_ENT_REFERENCE)
-	{
-		LogError("zpo_tommipanic_zb_v12: Failed to find the roof crate prop_physics_multiplayer! Hammer ID: %i", hammerid);
+		LogError("zpo_tommipanic_zb_v12: Failed to find ss_roof env_soundscape!");
 		return;
 	}
+
+	HookSingleEntityOutput(debris, "OnBreak", ZPOTommiPanic_DestroyPadlock, true);
 
 	ZPOTommiPanic_ChatMsgSurvivors("Blow up the barrels by the pool!");
 
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(crate);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(roof);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 }
 
 /**
- * Phase: 4 - Pool
- * Summary: Jump in the pool.
- * Entity: trigger_once
- * Bot action: MOVE_TO_ENTITY
- * Confirmation: A survivor gets out past the pool.
+ * Phase: 4 - Padlock
+ * Summary: Break the padlock on the fence gate.
+ * Entity: prop_physics
+ * Bot action: DESTROY_ENTITY
+ * Confirmation: The padlock breaks.
  */
-static void ZPOTommiPanic_JumpInPool(const char[] output, int caller, int activator, float delay)
+static void ZPOTommiPanic_DestroyPadlock(const char[] output, int caller, int activator, float delay)
 {
-	int trigger = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_once", "after_pool_trigger");
+	int padlock = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_physics", "pl1");
 
-	if (trigger == INVALID_ENT_REFERENCE)
+	if (padlock == INVALID_ENT_REFERENCE)
 	{
 		ZPOTommiPanic_OpenSewers("", INVALID_ENT_REFERENCE, INVALID_ENT_REFERENCE, 0.0);
 		return;
 	}
 
-	HookSingleEntityOutput(trigger, "OnTrigger", ZPOTommiPanic_OpenSewers, true);
+	HookSingleEntityOutput(padlock, "OnBreak", ZPOTommiPanic_OpenSewers, true);
 
-	ZPOTommiPanic_ChatMsgSurvivors("Jump in the pool!");
+	ZPOTommiPanic_ChatMsgSurvivors("Break the padlock on the gate!");
 
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(trigger);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(padlock);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DESTROY_ENTITY);
 }
 
 /**
@@ -262,50 +253,43 @@ static void ZPOTommiPanic_EnterSewers(const char[] output, int caller, int activ
 
 /**
  * Phase: 7 - Search
- * Summary: Find the supplies, nearest to the sewer exit first.
- * Entity: func_button, prop_physics_override
+ * Summary: Find the supplies in a fixed route order.
+ * Entity: func_button, prop_physics
  * Bot action: USE_BUTTON, DESTROY_ENTITY for the freezer padlock
  * Confirmation: No supply buttons remain.
  */
 static void ZPOTommiPanic_SearchSupplies(const char[] output, int caller, int activator, float delay)
 {
-	float sewerExit[3] = { -285.5, 737.5, -6.5 };
-	int nearest = INVALID_ENT_REFERENCE;
-	float nearestDist = -1.0;
-	bool nearestIsBoatKeys = false;
+	int button = INVALID_ENT_REFERENCE;
+	bool isBoatKeys = false;
 
 	for (int i = 0; i < sizeof(s_SupplyButtons); i++)
 	{
-		int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", s_SupplyButtons[i]);
+		button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", s_SupplyButtons[i]);
 
-		if (button == INVALID_ENT_REFERENCE)
+		if (button == caller)
 		{
-			continue;
+			button = INVALID_ENT_REFERENCE;
 		}
 
-		float pos[3];
-		GetEntPropVector(button, Prop_Data, "m_vecAbsOrigin", pos);
-		float dist = GetVectorDistance(sewerExit, pos);
-
-		if (nearestDist < 0.0 || dist < nearestDist)
+		if (button != INVALID_ENT_REFERENCE)
 		{
-			nearest = button;
-			nearestDist = dist;
-			nearestIsBoatKeys = (strcmp(s_SupplyButtons[i], "boatb") == 0);
+			isBoatKeys = (strcmp(s_SupplyButtons[i], "boatb") == 0);
+			break;
 		}
 	}
 
-	if (nearest == INVALID_ENT_REFERENCE)
+	if (button == INVALID_ENT_REFERENCE)
 	{
 		ZPOTommiPanic_FillGascan();
 		return;
 	}
 
-	if (nearestIsBoatKeys)
+	if (isBoatKeys)
 	{
-		int padlock = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_physics_override", "freezelock1");
+		int padlock = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_physics", "freezelock1");
 
-		if (padlock != INVALID_ENT_REFERENCE)
+		if (padlock != INVALID_ENT_REFERENCE && padlock != caller)
 		{
 			HookSingleEntityOutput(padlock, "OnBreak", ZPOTommiPanic_SearchSupplies, true);
 
@@ -318,12 +302,12 @@ static void ZPOTommiPanic_SearchSupplies(const char[] output, int caller, int ac
 		}
 	}
 
-	HookSingleEntityOutput(nearest, "OnPressed", ZPOTommiPanic_SearchSupplies, true);
+	HookSingleEntityOutput(button, "OnPressed", ZPOTommiPanic_SearchSupplies, true);
 
 	ZPOTommiPanic_ChatMsgSurvivors("Search for the supplies!");
 
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveUseButton(nearest);
+	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
 }
 
@@ -412,7 +396,7 @@ static void ZPOTommiPanic_WaitForBoatBlocks(const char[] output, int caller, int
 /**
  * Phase: 11 - Fuel boat
  * Summary: Fuel the boat.
- * Entity: prop_dynamic_override, logic_timer
+ * Entity: prop_dynamic, logic_timer
  * Bot action: MOVE_TO_ENTITY
  * Confirmation: The fuel timer completes.
  */
@@ -426,11 +410,11 @@ static void ZPOTommiPanic_FuelBoat(const char[] output, int caller, int activato
 		return;
 	}
 
-	int gascan = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_dynamic_override", "boatgas");
+	int gascan = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_dynamic", "boatgas");
 
 	if (gascan == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_tommipanic_zb_v12: Failed to find boatgas prop_dynamic_override!");
+		LogError("zpo_tommipanic_zb_v12: Failed to find boatgas prop_dynamic!");
 		return;
 	}
 
@@ -446,7 +430,7 @@ static void ZPOTommiPanic_FuelBoat(const char[] output, int caller, int activato
 /**
  * Phase: 12 - Charge battery
  * Summary: Charge the boat battery.
- * Entity: prop_dynamic_override, logic_timer
+ * Entity: prop_dynamic, logic_timer
  * Bot action: MOVE_TO_ENTITY
  * Confirmation: The charge timer completes.
  */
@@ -460,11 +444,11 @@ static void ZPOTommiPanic_ChargeBattery(const char[] output, int caller, int act
 		return;
 	}
 
-	int battery = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_dynamic_override", "Bba");
+	int battery = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_dynamic", "Bba");
 
 	if (battery == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_tommipanic_zb_v12: Failed to find Bba prop_dynamic_override!");
+		LogError("zpo_tommipanic_zb_v12: Failed to find Bba prop_dynamic!");
 		return;
 	}
 
@@ -532,18 +516,18 @@ static void ZPOTommiPanic_StartBoat(const char[] output, int caller, int activat
 /**
  * Phase: 15 - Ride boat
  * Summary: Get on the boat before it leaves.
- * Entity: prop_dynamic_override
+ * Entity: prop_dynamic
  * Bot action: MOVE_TO_ENTITY
  * Confirmation: None, the round ends.
  */
 static void ZPOTommiPanic_RideBoat(const char[] output, int caller, int activator, float delay)
 {
 	const int hammerid = 2860464;
-	int seat = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "prop_dynamic_override", hammerid);
+	int seat = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "prop_dynamic", hammerid);
 
 	if (seat == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_tommipanic_zb_v12: Failed to find the boat armchair prop_dynamic_override! Hammer ID: %i", hammerid);
+		LogError("zpo_tommipanic_zb_v12: Failed to find the boat armchair prop_dynamic! Hammer ID: %i", hammerid);
 		return;
 	}
 
