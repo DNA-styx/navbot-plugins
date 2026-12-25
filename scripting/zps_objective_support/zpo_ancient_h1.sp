@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_ancient_h1 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.7.1
+ * Module version: 0.7.2
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -510,9 +510,10 @@ static void ZPOAncientH1_GreenDoor2(const char[] output, int caller, int activat
 {
 	int trigger = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_once", "survivor_trigger2");
 
+	// Already done by a player before this phase started.
 	if (trigger == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_ancient_h1: Failed to find survivor_trigger2 trigger_once!");
+		ZPOAncientH1_TryExitDoor("", caller, activator, 0.0);
 		return;
 	}
 
@@ -584,9 +585,10 @@ static void ZPOAncientH1_ThroughGreenDoor2(const char[] output, int caller, int 
 
 	int trigger = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "trigger_once", "survivor_trigger2");
 
+	// Already done by a player before this phase started.
 	if (trigger == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_ancient_h1: Failed to find survivor_trigger2 trigger_once!");
+		ZPOAncientH1_TryExitDoor("", caller, activator, 0.0);
 		return;
 	}
 
@@ -793,9 +795,10 @@ static void ZPOAncientH1_EnterElevatorRoom(const char[] output, int caller, int 
 {
 	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "call_elevator_button");
 
+	// Already done by a player before this phase started.
 	if (button == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_ancient_h1: Failed to find call_elevator_button func_button!");
+		ZPOAncientH1_EnterElevator("", caller, activator, 0.0);
 		return;
 	}
 
@@ -845,9 +848,10 @@ static void ZPOAncientH1_CallElevator(const char[] output, int caller, int activ
 {
 	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "call_elevator_button");
 
+	// Already done by a player before this phase started.
 	if (button == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_ancient_h1: Failed to find call_elevator_button func_button!");
+		ZPOAncientH1_EnterElevator("", caller, activator, 0.0);
 		return;
 	}
 
@@ -905,9 +909,10 @@ static void ZPOAncientH1_CloseElevatorDoors()
 {
 	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "doors1_button2");
 
+	// Already done by a player before this phase started.
 	if (button == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_ancient_h1: Failed to find doors1_button2 func_button!");
+		ZPOAncientH1_RideElevator("", -1, -1, 0.0);
 		return;
 	}
 
