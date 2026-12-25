@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_quarentena_dc_v3 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.13.0
+ * Module version: 0.16.0
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -26,14 +26,15 @@ enum ZPOQuarentenaDcV3Phase
 static ZPOQuarentenaDcV3Phase s_CurrentPhase = QUARENTENA_PHASE_NONE;
 static int s_WaitingButton = INVALID_ENT_REFERENCE;
 static float s_WaitingButtonStart[3];
-static bool s_CeilingStarted = false;
+static bool s_HoldStarted = false;
+static float s_NextStoolLookup = 0.0;
 
 void ZPOQuarentenaDcV3_Init()
 {
 	g_ThinkFunc = ZPOQuarentenaDcV3_Think;
 	s_CurrentPhase = QUARENTENA_PHASE_NONE;
 	s_WaitingButton = INVALID_ENT_REFERENCE;
-	s_CeilingStarted = false;
+	s_HoldStarted = false;
 
 	ZPOQuarentenaDcV3_Enter();
 }
@@ -48,6 +49,27 @@ void ZPOQuarentenaDcV3_Think()
 	}
 
 	int button = EntRefToEntIndex(s_WaitingButton);
+
+	if (button == INVALID_ENT_REFERENCE && s_CurrentPhase == QUARENTENA_PHASE_STOOL)
+	{
+		// The stool button can be created by the map script after the blood
+		// sample is taken; once it exists it is already in place.
+		if (GetGameTime() < s_NextStoolLookup)
+		{
+			return;
+		}
+
+		s_NextStoolLookup = GetGameTime() + 1.0;
+		button = ZPOQuarentenaDcV3_FindButtonByName("bloodsample_button");
+
+		if (button == INVALID_ENT_REFERENCE)
+		{
+			return;
+		}
+
+		GetEntPropVector(button, Prop_Data, "m_vecAbsOrigin", s_WaitingButtonStart);
+		s_WaitingButtonStart[2] += 1000.0;
+	}
 
 	if (button == INVALID_ENT_REFERENCE)
 	{
@@ -101,6 +123,24 @@ static void ZPOQuarentenaDcV3_ChatMsgSurvivors(const char[] msg)
 	}
 }
 
+static int ZPOQuarentenaDcV3_FindButtonByName(const char[] name)
+{
+	char targetname[64];
+	int entity = INVALID_ENT_REFERENCE;
+
+	while ((entity = FindEntityByClassname(entity, "func_button")) != INVALID_ENT_REFERENCE)
+	{
+		GetEntPropString(entity, Prop_Data, "m_iName", targetname, sizeof(targetname));
+
+		if (StrEqual(targetname, name))
+		{
+			return entity;
+		}
+	}
+
+	return INVALID_ENT_REFERENCE;
+}
+
 static bool ZPOQuarentenaDcV3_IsInHoldingRoom(int entity)
 {
 	float origin[3];
@@ -113,23 +153,23 @@ static bool ZPOQuarentenaDcV3_IsInHoldingRoom(int entity)
 
 /**
  * Phase: 0 - Enter
- * Summary: Wait for a survivor to walk into the building.
- * Entity: trigger_once
+ * Summary: Wait for the building door to open.
+ * Entity: func_door_rotating
  * Bot action: none
- * Confirmation: A survivor touches the falling corpse trigger.
+ * Confirmation: The building door opens.
  */
 static void ZPOQuarentenaDcV3_Enter()
 {
-	const int hammerid = 1337717;
-	int trigger = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "trigger_once", hammerid);
+	const int hammerid = 1297782;
+	int door = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_door_rotating", hammerid);
 
-	if (trigger == INVALID_ENT_REFERENCE)
+	if (door == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_quarentena_dc_v3: Failed to find the falling corpse trigger! Hammer ID: %i", hammerid);
+		LogError("zpo_quarentena_dc_v3: Failed to find the building door! Hammer ID: %i", hammerid);
 		return;
 	}
 
-	HookSingleEntityOutput(trigger, "OnTrigger", ZPOQuarentenaDcV3_Doorknob, true);
+	HookSingleEntityOutput(door, "OnOpen", ZPOQuarentenaDcV3_Doorknob, true);
 }
 
 /**
@@ -193,22 +233,13 @@ static void ZPOQuarentenaDcV3_TapeRecorder(const char[] output, int caller, int 
 
 /**
  * Phase: 3 - Listen
- * Summary: Hold at the tape recorder while it plays.
- * Entity: info_beacon, math_counter
- * Bot action: MOVE_TO_ENTITY
+ * Summary: Wait outside the apartment while the tape plays.
+ * Entity: math_counter
+ * Bot action: MOVETO
  * Confirmation: The evidence counter hits its maximum.
  */
 static void ZPOQuarentenaDcV3_Listen(const char[] output, int caller, int activator, float delay)
 {
-	const int beaconid = 1472845;
-	int beacon = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "info_beacon", beaconid);
-
-	if (beacon == INVALID_ENT_REFERENCE)
-	{
-		LogError("zpo_quarentena_dc_v3: Failed to find the tape recorder beacon! Hammer ID: %i", beaconid);
-		return;
-	}
-
 	const int counterid = 1519045;
 	int counter = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "math_counter", counterid);
 
@@ -218,10 +249,13 @@ static void ZPOQuarentenaDcV3_Listen(const char[] output, int caller, int activa
 		return;
 	}
 
+	float goal[3] = { -12.9, 1092.0, 1088.0 };
+	CanAllBotsReachGoal(goal);
+
 	ZPOQuarentenaDcV3_ChatMsgSurvivors("Listen to the tape!");
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(beacon);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
 	HookSingleEntityOutput(counter, "OnHitMax", ZPOQuarentenaDcV3_Music, true);
 }
 
@@ -256,26 +290,54 @@ static void ZPOQuarentenaDcV3_Music(const char[] output, int caller, int activat
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
-	HookSingleEntityOutput(button, "OnPressed", ZPOQuarentenaDcV3_Ceiling, true);
+	HookSingleEntityOutput(button, "OnPressed", ZPOQuarentenaDcV3_Hold, true);
+	HookSingleEntityOutput(timer, "OnTimer", ZPOQuarentenaDcV3_Hold, true);
+}
+
+/**
+ * Phase: 5 - Hold
+ * Summary: Wait outside the apartment until the noises start above the ceiling.
+ * Entity: logic_timer
+ * Bot action: MOVETO
+ * Confirmation: The footsteps timer fires.
+ */
+static void ZPOQuarentenaDcV3_Hold(const char[] output, int caller, int activator, float delay)
+{
+	if (s_HoldStarted)
+	{
+		return;
+	}
+
+	s_HoldStarted = true;
+
+	const int timerid = 1343557;
+	int timer = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "logic_timer", timerid);
+
+	if (timer == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_quarentena_dc_v3: Failed to find the footsteps timer! Hammer ID: %i", timerid);
+		return;
+	}
+
+	float goal[3] = { -12.9, 1092.0, 1088.0 };
+	CanAllBotsReachGoal(goal);
+
+	ZPOQuarentenaDcV3_ChatMsgSurvivors("Go back to the apartment!");
+	NavBotZPSModInterface.ResetObjective();
+	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
 	HookSingleEntityOutput(timer, "OnTimer", ZPOQuarentenaDcV3_Ceiling, true);
 }
 
 /**
- * Phase: 5 - Ceiling
- * Summary: Go back to the apartment and break the ceiling where the noises come from.
+ * Phase: 6 - Ceiling
+ * Summary: Break the ceiling where the noises come from.
  * Entity: func_breakable
  * Bot action: DESTROY_ENTITY
  * Confirmation: The ceiling breaks.
  */
 static void ZPOQuarentenaDcV3_Ceiling(const char[] output, int caller, int activator, float delay)
 {
-	if (s_CeilingStarted)
-	{
-		return;
-	}
-
-	s_CeilingStarted = true;
-
 	const int hammerid = 1343146;
 	int ceiling = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_breakable", hammerid);
 
@@ -293,7 +355,7 @@ static void ZPOQuarentenaDcV3_Ceiling(const char[] output, int caller, int activ
 }
 
 /**
- * Phase: 6 - Ladder
+ * Phase: 7 - Ladder
  * Summary: Put the ladder in position under the ceiling hole.
  * Entity: func_button
  * Bot action: USE_BUTTON
@@ -318,7 +380,7 @@ static void ZPOQuarentenaDcV3_Ladder(const char[] output, int caller, int activa
 }
 
 /**
- * Phase: 7 - Blood sample
+ * Phase: 8 - Blood sample
  * Summary: Take the blood sample in the ceiling.
  * Entity: func_button, filter_activator_team
  * Bot action: USE_BUTTON
@@ -352,7 +414,7 @@ static void ZPOQuarentenaDcV3_BloodSample(const char[] output, int caller, int a
 }
 
 /**
- * Phase: 8 - Examine blood
+ * Phase: 9 - Examine blood
  * Summary: Examine the blood sample on the stool.
  * Entity: func_button
  * Bot action: USE_BUTTON once the button is teleported into place
@@ -360,25 +422,25 @@ static void ZPOQuarentenaDcV3_BloodSample(const char[] output, int caller, int a
  */
 static void ZPOQuarentenaDcV3_ExamineBlood(const char[] output, int caller, int activator, float delay)
 {
-	const int buttonid = 1392278;
-	int button = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_button", buttonid);
-
-	if (button == INVALID_ENT_REFERENCE)
-	{
-		LogError("zpo_quarentena_dc_v3: Failed to find the examine blood button! Hammer ID: %i", buttonid);
-		return;
-	}
+	int button = ZPOQuarentenaDcV3_FindButtonByName("bloodsample_button");
 
 	ZPOQuarentenaDcV3_ChatMsgSurvivors("Examine the blood sample!");
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_NONE);
 	NavBotZPSModInterface.ResetObjective();
-	GetEntPropVector(button, Prop_Data, "m_vecAbsOrigin", s_WaitingButtonStart);
-	s_WaitingButton = EntIndexToEntRef(button);
+	s_NextStoolLookup = 0.0;
+	s_WaitingButton = INVALID_ENT_REFERENCE;
+
+	if (button != INVALID_ENT_REFERENCE)
+	{
+		GetEntPropVector(button, Prop_Data, "m_vecAbsOrigin", s_WaitingButtonStart);
+		s_WaitingButton = EntIndexToEntRef(button);
+	}
+
 	s_CurrentPhase = QUARENTENA_PHASE_STOOL;
 }
 
 /**
- * Phase: 9 - Noise
+ * Phase: 10 - Noise
  * Summary: Find out what made the noise.
  * Entity: info_beacon, prop_door_rotating
  * Bot action: MOVE_TO_ENTITY
@@ -412,7 +474,7 @@ static void ZPOQuarentenaDcV3_Noise(const char[] output, int caller, int activat
 }
 
 /**
- * Phase: 10 - Interrogate
+ * Phase: 11 - Interrogate
  * Summary: Interrogate the survivors.
  * Entity: info_beacon, math_counter
  * Bot action: MOVE_TO_ENTITY
@@ -446,7 +508,7 @@ static void ZPOQuarentenaDcV3_Interrogate(const char[] output, int caller, int a
 }
 
 /**
- * Phase: 11 - Nightvision
+ * Phase: 12 - Nightvision
  * Summary: Find the nightvision goggles.
  * Entity: func_button
  * Bot action: USE_BUTTON once the button leaves the holding room
@@ -471,10 +533,10 @@ static void ZPOQuarentenaDcV3_Nightvision(const char[] output, int caller, int a
 }
 
 /**
- * Phase: 12 - Stalker
- * Summary: Shoot the stalker for another blood sample.
+ * Phase: 13 - Stalker
+ * Summary: Go to the stalker's room; the nav prerequisite there has bots kill it.
  * Entity: func_breakable
- * Bot action: DESTROY_ENTITY
+ * Bot action: MOVE_TO_ENTITY
  * Confirmation: The stalker is killed.
  */
 static void ZPOQuarentenaDcV3_Stalker(const char[] output, int caller, int activator, float delay)
@@ -491,12 +553,12 @@ static void ZPOQuarentenaDcV3_Stalker(const char[] output, int caller, int activ
 	ZPOQuarentenaDcV3_ChatMsgSurvivors("Kill the stalker on the top floor!");
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(stalker);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_DESTROY_ENTITY);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 	HookSingleEntityOutput(stalker, "OnBreak", ZPOQuarentenaDcV3_SecondSample, true);
 }
 
 /**
- * Phase: 13 - Second sample
+ * Phase: 14 - Second sample
  * Summary: Take the stalker's blood sample.
  * Entity: func_button
  * Bot action: USE_BUTTON
@@ -521,7 +583,7 @@ static void ZPOQuarentenaDcV3_SecondSample(const char[] output, int caller, int 
 }
 
 /**
- * Phase: 14 - Keys
+ * Phase: 15 - Keys
  * Summary: Pick up the keys.
  * Entity: func_button
  * Bot action: USE_BUTTON once the button leaves the holding room
@@ -546,7 +608,7 @@ static void ZPOQuarentenaDcV3_Keys(const char[] output, int caller, int activato
 }
 
 /**
- * Phase: 15 - Call elevator
+ * Phase: 16 - Call elevator
  * Summary: Call the elevator up.
  * Entity: func_button
  * Bot action: USE_BUTTON
@@ -571,7 +633,7 @@ static void ZPOQuarentenaDcV3_CallElevator(const char[] output, int caller, int 
 }
 
 /**
- * Phase: 16 - Board elevator
+ * Phase: 17 - Board elevator
  * Summary: Get into the elevator.
  * Entity: info_beacon, trigger_once
  * Bot action: MOVE_TO_ENTITY
@@ -605,7 +667,7 @@ static void ZPOQuarentenaDcV3_BoardElevator(const char[] output, int caller, int
 }
 
 /**
- * Phase: 17 - Escape
+ * Phase: 18 - Escape
  * Summary: Send the elevator down.
  * Entity: func_button
  * Bot action: USE_BUTTON
