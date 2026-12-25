@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_murksville map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.16.6
+ * Module version: 0.16.7
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: usable
@@ -353,16 +353,17 @@ static void ZPOMurksville_BoardBoat(const char[] output, int caller, int activat
 	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 
+	HookSingleEntityOutput(button, "OnPressed", ZPOMurksville_Escape, true);
 	s_bWaitingForBoatReady = true;
 }
 
+// The map kills boatButton when the boat starts.
 static void ZPOMurksville_CheckBoatReady()
 {
 	int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", "boatButton");
 
 	if (button == INVALID_ENT_REFERENCE)
 	{
-		LogError("zpo_murksville: Failed to find boatButton!");
 		s_bWaitingForBoatReady = false;
 		return;
 	}
@@ -379,7 +380,7 @@ static void ZPOMurksville_CheckBoatReady()
  * Summary: Start the boat.
  * Entity: func_button
  * Bot action: USE_BUTTON
- * Confirmation: the boat button's OnPressed output
+ * Confirmation: the boat button's OnPressed output (hooked in Phase 7c)
  */
 static void ZPOMurksville_StartBoat(int button)
 {
@@ -388,8 +389,6 @@ static void ZPOMurksville_StartBoat(int button)
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveUseButton(button);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_USE_BUTTON);
-
-	HookSingleEntityOutput(button, "OnPressed", ZPOMurksville_Escape, true);
 }
 
 /**
