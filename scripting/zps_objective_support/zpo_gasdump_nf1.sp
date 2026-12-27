@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_gasdump_nf1 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.16.4
+ * Module version: 0.16.5
  * Author: Claude.ai guided by DNA.styx
  *
  * Status: {good / usable / partially complete / unusable}
@@ -238,8 +238,6 @@ static Action ZPOGasdumpNF1_OnStockUpDone(Handle timer, int round)
 static void ZPOGasdumpNF1_OnBatteryTaken(const char[] output, int caller, int activator, float delay)
 {
 	HookSingleEntityOutput(caller, "OnItemDropped", ZPOGasdumpNF1_OnBatteryDropped, true);
-
-	ZPOGasdumpNF1_ChatMsgSurvivors("I've found a Battery");
 
 	if (ZPOGasdumpNF1_IsCarried(EntRefToEntIndex(s_BatteryTarget)))
 	{
