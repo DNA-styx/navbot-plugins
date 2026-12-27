@@ -56,6 +56,7 @@ float g_DetectionRadius;
 #include "zps_objective_support/zpo_spacedead_b4.sp"
 #include "zps_objective_support/zpo_quarentena_dc_v3.sp"
 #include "zps_objective_support/zpo_trainescape_v5b_fix.sp"
+#include "zps_objective_support/zpo_dread_hollow_f2.sp"
 #include "zps_objective_support/common.sp"
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)

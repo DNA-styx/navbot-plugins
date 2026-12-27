@@ -39,6 +39,7 @@ enum ZPOMap
 	MAP_ZPO_SPACEDEAD_B4,
 	MAP_ZPO_QUARENTENA_DC_V3,
 	MAP_ZPO_TRAINESCAPE_V5B_FIX,
+	MAP_ZPO_DREAD_HOLLOW_F2,
 }
 
 static ZPOMap s_detectedMap = MAP_UNKNOWN;
@@ -190,6 +191,10 @@ void DetectObjectiveMap()
 	else if (strcmp(map, "zpo_trainescape_v5b_fix") == 0)
 	{
 		s_detectedMap = MAP_ZPO_TRAINESCAPE_V5B_FIX;
+	}
+	else if (strcmp(map, "zpo_dread_hollow_f2") == 0)
+	{
+		s_detectedMap = MAP_ZPO_DREAD_HOLLOW_F2;
 	}
 	else
 	{
@@ -347,6 +352,10 @@ void InitObjectives()
 		case MAP_ZPO_TRAINESCAPE_V5B_FIX:
 		{
 			ZPOTrainescape_Init();
+		}
+		case MAP_ZPO_DREAD_HOLLOW_F2:
+		{
+			ZPODreadHollowF2_Init();
 		}
 		default:
 		{
