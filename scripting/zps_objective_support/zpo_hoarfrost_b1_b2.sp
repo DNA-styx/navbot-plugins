@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_hoarfrost_b1_b2 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.5.5
+ * Module version: 0.5.6
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -488,8 +488,8 @@ static void ZPOHoarfrostB1B2_CollectWood(const char[] output, int caller, int ac
 /**
  * Phase: 2 - Find the basement
  * Summary: Reach the basement.
- * Entity: trigger_once
- * Bot action: MOVETO
+ * Entity: trigger_once, prop_dynamic
+ * Bot action: MOVE_TO_ENTITY
  * Confirmation: A survivor touches the basement entrance trigger.
  */
 static void ZPOHoarfrostB1B2_FindBasement(const char[] output, int caller, int activator, float delay)
@@ -507,12 +507,19 @@ static void ZPOHoarfrostB1B2_FindBasement(const char[] output, int caller, int a
 		return;
 	}
 
-	float goal[3] = { 2.6, 1313.1, -152.0 };
+	// Basement ceiling light.
+	const int lightHammerid = 240848;
+	int light = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "prop_dynamic", lightHammerid);
+
+	if (light == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_hoarfrost_b1_b2: Failed to find the basement light prop_dynamic! Hammer ID: %i", lightHammerid);
+		return;
+	}
 
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
-	CanAllBotsReachGoal(goal);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(light);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 
 	HookSingleEntityOutput(trigger, "OnStartTouch", ZPOHoarfrostB1B2_FindValve, true);
 }
