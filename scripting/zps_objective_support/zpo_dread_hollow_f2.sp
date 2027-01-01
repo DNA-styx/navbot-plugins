@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_dread_hollow_f2 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.2.1
+ * Module version: 0.2.2
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -84,7 +84,7 @@ static void ZPODreadHollowF2_Survive()
  */
 static void ZPODreadHollowF2_FindBattery(const char[] output, int caller, int activator, float delay)
 {
-	ZPODreadHollowF2_ChatMsgSurvivors("A path opened, find the battery!");
+	ZPODreadHollowF2_ChatMsgSurvivors("A path opened!");
 
 	int button = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "func_button", BATTERY_BUTTON_HAMMERID);
 
@@ -299,7 +299,7 @@ static void ZPODreadHollowF2_PressGraveyardButton(const char[] output, int calle
  */
 static void ZPODreadHollowF2_FindSlide(const char[] output, int caller, int activator, float delay)
 {
-	ZPODreadHollowF2_ChatMsgSurvivors("The gate is opening, cross the graveyard and find a way down!");
+	ZPODreadHollowF2_ChatMsgSurvivors("The gate is opening!");
 
 	int trigger = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "trigger_once", SLIDE_TRIGGER_HAMMERID);
 
