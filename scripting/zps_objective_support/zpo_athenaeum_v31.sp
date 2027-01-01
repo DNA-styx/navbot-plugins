@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_athenaeum_v31 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.5.1
+ * Module version: 0.6.0
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -323,13 +323,22 @@ static void ZPOAthenaeumV31_GuardAtStation(const char[] output, int caller, int 
 /**
  * Phase: 5 - Board the train
  * Summary: Get on the train before it departs.
- * Entity: logic_relay
- * Bot action: MOVETO
+ * Entity: prop_dynamic, logic_relay
+ * Bot action: MOVE_TO_ENTITY
  * Confirmation: The departure relay fires.
  */
 static void ZPOAthenaeumV31_BoardTrain()
 {
 	s_CurrentPhase = ZPOAthenaeumV31_Phase_Train;
+
+	const int trainHammerID = 9234454;
+	int train = FindEntityOfHammerID(INVALID_ENT_REFERENCE, "prop_dynamic", trainHammerID);
+
+	if (train == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_athenaeum_v31: Failed to find trainbody prop_dynamic! Hammer ID: %i", trainHammerID);
+		return;
+	}
 
 	int departure = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "logic_relay", "LR1");
 
@@ -343,19 +352,16 @@ static void ZPOAthenaeumV31_BoardTrain()
 
 	ZPOAthenaeumV31_ChatMsgSurvivors("The guard is at the station! Get on the train!");
 
-	float goal[3] = { 3616.2, -370.4, 47.9 };
-	CanAllBotsReachGoal(goal);
-
 	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
+	NavBotZPSModInterface.SetObjectiveGenericTargetEntity(train);
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVE_TO_ENTITY);
 }
 
 /**
  * Phase: 6 - Ride the train
  * Summary: Stay on the train until it reaches the boat.
  * Entity: path_track
- * Bot action: none (the Phase 5 MOVETO stays active)
+ * Bot action: none (the Phase 5 MOVE_TO_ENTITY stays active)
  * Confirmation: The train stops at the boat.
  */
 static void ZPOAthenaeumV31_RideTrain(const char[] output, int caller, int activator, float delay)
