@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_hoarfrost_b1_b2 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.5.6
+ * Module version: 0.5.9
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -45,6 +45,7 @@ static HoarfrostDelivery s_Delivery;
 static int s_DeliveryItem;
 static int s_DeliveryTarget;
 static bool s_DeliveryCarried;
+static float s_DeliveryRetry;
 static bool s_ValveHold;
 static int s_ValveHoldState;
 static int s_ValveButton;
@@ -80,6 +81,7 @@ void ZPOHoarfrostB1B2_Init()
 	s_DeliveryItem = INVALID_ENT_REFERENCE;
 	s_DeliveryTarget = INVALID_ENT_REFERENCE;
 	s_DeliveryCarried = false;
+	s_DeliveryRetry = 0.0;
 	s_ValveHold = false;
 	s_ValveHoldState = -1;
 	s_ValveButton = INVALID_ENT_REFERENCE;
@@ -233,15 +235,34 @@ static void ZPOHoarfrostB1B2_CheckWood()
 		return;
 	}
 
+	// A table whose partner is already broken releases a board straight away.
+	int next = INVALID_ENT_REFERENCE;
+
 	for (int i = 0; i < 12; i++)
 	{
 		int table = EntRefToEntIndex(s_Tables[i]);
 
-		if (table != INVALID_ENT_REFERENCE)
+		if (table == INVALID_ENT_REFERENCE)
 		{
-			ZPOHoarfrostB1B2_SetWoodObjective(HOARFROST_WOOD_TABLE, table);
-			return;
+			continue;
 		}
+
+		if (EntRefToEntIndex(s_Tables[i ^ 1]) == INVALID_ENT_REFERENCE)
+		{
+			next = table;
+			break;
+		}
+
+		if (next == INVALID_ENT_REFERENCE)
+		{
+			next = table;
+		}
+	}
+
+	if (next != INVALID_ENT_REFERENCE)
+	{
+		ZPOHoarfrostB1B2_SetWoodObjective(HOARFROST_WOOD_TABLE, next);
+		return;
 	}
 
 	ZPOHoarfrostB1B2_SetWoodObjective(HOARFROST_WOOD_GUARD, INVALID_ENT_REFERENCE);
@@ -266,12 +287,15 @@ static void ZPOHoarfrostB1B2_SetDeliveryObjective(bool carried)
 
 		NavBotZPSModInterface.SetObjectiveDetectionRadius(999999.0);
 		NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_FIND_ITEM);
+
+		// A bot that fails to reach the item ends its search, so the search is sent again now and then.
+		s_DeliveryRetry = GetGameTime() + 10.0;
 		return;
 	}
 
 	if (s_Delivery == HOARFROST_DELIVERY_VALVE)
 	{
-		float goal[3] = { -496.0, 1647.0, -180.0 };
+		float goal[3] = { -470.3, 1648.8, -152.0 };
 
 		NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
 		NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
@@ -324,7 +348,7 @@ static void ZPOHoarfrostB1B2_CheckDelivery()
 
 	bool carried = GetEntPropEnt(item, Prop_Send, "m_hOwner") != INVALID_ENT_REFERENCE;
 
-	if (carried != s_DeliveryCarried)
+	if (carried != s_DeliveryCarried || (!carried && GetGameTime() >= s_DeliveryRetry))
 	{
 		s_DeliveryCarried = carried;
 		ZPOHoarfrostB1B2_SetDeliveryObjective(carried);
@@ -544,10 +568,11 @@ static void ZPOHoarfrostB1B2_FindValve(const char[] output, int caller, int acti
 
 	ZPOHoarfrostB1B2_ChatMsgSurvivors("The basement is flooded, find the valve!");
 
-	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveItemSearchID("valve_item");
-	NavBotZPSModInterface.SetObjectiveDetectionRadius(g_DetectionRadius * 2.0);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_FIND_ITEM);
+	s_Delivery = HOARFROST_DELIVERY_VALVE;
+	s_DeliveryItem = EntIndexToEntRef(valve);
+	s_DeliveryTarget = INVALID_ENT_REFERENCE;
+	s_DeliveryCarried = false;
+	ZPOHoarfrostB1B2_SetDeliveryObjective(false);
 
 	HookSingleEntityOutput(valve, "OnItemTaken", ZPOHoarfrostB1B2_TurnValve, true);
 }
@@ -597,7 +622,7 @@ static void ZPOHoarfrostB1B2_TurnValve(const char[] output, int caller, int acti
 	s_DeliveryTarget = INVALID_ENT_REFERENCE;
 	s_DeliveryCarried = true;
 
-	float goal[3] = { -496.0, 1647.0, -180.0 };
+	float goal[3] = { -470.3, 1648.8, -152.0 };
 
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
@@ -636,7 +661,7 @@ static void ZPOHoarfrostB1B2_OpenGeneratorDoors(const char[] output, int caller,
 
 /**
  * Phase: 6 - Start the generators
- * Summary: Press the three generator buttons in any order.
+ * Summary: Press the three generator buttons, last to first.
  * Entity: func_button, math_counter, func_door
  * Bot action: USE_BUTTON
  * Confirmation: The battery closet door is fully open.
@@ -648,7 +673,7 @@ static void ZPOHoarfrostB1B2_StartGenerators(const char[] output, int caller, in
 
 	for (int i = 0; i < 3; i++)
 	{
-		FormatEx(name, sizeof(name), "gen_button_%i", i + 1);
+		FormatEx(name, sizeof(name), "gen_button_%i", 3 - i);
 		int button = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "func_button", name);
 
 		if (button == INVALID_ENT_REFERENCE)
@@ -724,6 +749,10 @@ static void ZPOHoarfrostB1B2_OnGeneratorPressed(const char[] output, int caller,
 static void ZPOHoarfrostB1B2_OnGeneratorsStarted(const char[] output, int caller, int activator, float delay)
 {
 	ZPOHoarfrostB1B2_ChatMsgSurvivors("The generators are running, power is coming back!");
+
+	// Nothing to press until the battery closet opens.
+	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_NONE);
+	NavBotZPSModInterface.ResetObjective();
 }
 
 /**
@@ -745,10 +774,13 @@ static void ZPOHoarfrostB1B2_FindBattery(const char[] output, int caller, int ac
 		return;
 	}
 
-	NavBotZPSModInterface.ResetObjective();
-	NavBotZPSModInterface.SetObjectiveItemSearchID("battery");
-	NavBotZPSModInterface.SetObjectiveDetectionRadius(999999.0);
-	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_FIND_ITEM);
+	int boat = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "prop_dynamic", "battery_dyn_boat");
+
+	s_Delivery = HOARFROST_DELIVERY_BATTERY;
+	s_DeliveryItem = EntIndexToEntRef(battery);
+	s_DeliveryTarget = (boat == INVALID_ENT_REFERENCE) ? INVALID_ENT_REFERENCE : EntIndexToEntRef(boat);
+	s_DeliveryCarried = false;
+	ZPOHoarfrostB1B2_SetDeliveryObjective(false);
 
 	HookSingleEntityOutput(battery, "OnItemTaken", ZPOHoarfrostB1B2_DeliverBattery, true);
 }
