@@ -4,7 +4,7 @@
  * NavBot ZPS objective support module for the zpo_kingsburg_v41 map.
  * Intended to be #included by zps_objective_support.sp.
  *
- * Module version: 0.3.19
+ * Module version: 0.3.21
  * Author: Claude.ai guided by DNA.styx
  *
  * Status:
@@ -18,6 +18,7 @@
 static int s_TracksBrushRef;
 static int s_GatherButtonRef;
 static float s_GatherEnd;
+static int s_WheelBeaconRef;
 static int s_DoorButtonRef;
 static int s_DoorButtonBot;
 static bool s_Refuelling;
@@ -26,6 +27,7 @@ static float s_SearchTime;
 static float s_BoardingEnd;
 static int s_RadioButtonRef;
 static bool s_RadioReached;
+static float s_RadioTime;
 static float s_PlatformTime;
 static int s_TrainDoorRef;
 static int s_TrainTriggerRef;
@@ -37,6 +39,7 @@ void ZPOKingsburgV41_Init()
 	g_ThinkFunc = ZPOKingsburgV41_Think;
 	s_TracksBrushRef = INVALID_ENT_REFERENCE;
 	s_GatherButtonRef = INVALID_ENT_REFERENCE;
+	s_WheelBeaconRef = INVALID_ENT_REFERENCE;
 	s_DoorButtonRef = INVALID_ENT_REFERENCE;
 	s_Refuelling = false;
 	s_BoardingEnd = 0.0;
@@ -51,6 +54,7 @@ void ZPOKingsburgV41_Think()
 {
 	ZPOKingsburgV41_CheckTracksOpen();
 	ZPOKingsburgV41_CheckGathered();
+	ZPOKingsburgV41_CheckWheelBeacon();
 	ZPOKingsburgV41_CheckDoorButton();
 	ZPOKingsburgV41_CheckGasCans();
 	ZPOKingsburgV41_CheckBoarding();
@@ -259,10 +263,10 @@ static void ZPOKingsburgV41_CloseShutters(int button)
 
 /**
  * Phase: 3b - Wait for door
- * Summary: Wait by the shutter button until the door to the lower level opens.
- * Entity: func_door
+ * Summary: Wait by the shutter button until the door to the lower level is open enough to crouch under.
+ * Entity: func_door, info_beacon
  * Bot action: MOVETO
- * Confirmation: The door is fully open.
+ * Confirmation: The power wheel beacon turns on, 45 seconds after the shutter button is pressed.
  */
 static void ZPOKingsburgV41_WaitForDoor(const char[] output, int caller, int activator, float delay)
 {
@@ -280,17 +284,40 @@ static void ZPOKingsburgV41_WaitForDoor(const char[] output, int caller, int act
 	// 0 is TS_AT_TOP: the door has finished opening.
 	if (GetEntProp(door, Prop_Data, "m_toggle_state") == 0)
 	{
-		ZPOKingsburgV41_TurnPowerWheel(output, caller, activator, delay);
+		ZPOKingsburgV41_TurnPowerWheel();
+		return;
+	}
+
+	int beacon = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "info_beacon", "SubwayBeacon");
+
+	if (beacon == INVALID_ENT_REFERENCE)
+	{
+		LogError("zpo_kingsburg_v41: Failed to find the SubwayBeacon info_beacon!");
 		return;
 	}
 
 	ZPOKingsburgV41_ChatMsgSurvivors("Shutters closing, hold here until the door opens!");
 
+	s_WheelBeaconRef = EntIndexToEntRef(beacon);
+
 	CanAllBotsReachGoal(s_Shelter);
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveMoveGoal(s_Shelter);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
-	HookSingleEntityOutput(door, "OnFullyOpen", ZPOKingsburgV41_TurnPowerWheel, true);
+}
+
+// info_beacon has no outputs.
+static void ZPOKingsburgV41_CheckWheelBeacon()
+{
+	int beacon = EntRefToEntIndex(s_WheelBeaconRef);
+
+	if (beacon == INVALID_ENT_REFERENCE || !GetEntProp(beacon, Prop_Data, "m_bIsOn", 1))
+	{
+		return;
+	}
+
+	s_WheelBeaconRef = INVALID_ENT_REFERENCE;
+	ZPOKingsburgV41_TurnPowerWheel();
 }
 
 /**
@@ -300,7 +327,7 @@ static void ZPOKingsburgV41_WaitForDoor(const char[] output, int caller, int act
  * Bot action: USE_BUTTON
  * Confirmation: The door button is pressed.
  */
-static void ZPOKingsburgV41_TurnPowerWheel(const char[] output, int caller, int activator, float delay)
+static void ZPOKingsburgV41_TurnPowerWheel()
 {
 	int wheel = FindNamedEntityOfClassname(INVALID_ENT_REFERENCE, "momentary_rot_button", "Merry");
 
@@ -787,10 +814,9 @@ static void ZPOKingsburgV41_UseRadio(const char[] output, int caller, int activa
 	s_PlatformTime = 0.0;
 	ZPOKingsburgV41_ChatMsgSurvivors("The hatch is open, use the radio!");
 
+	// NavBot can take 2 seconds to see that the hatch is gone.
+	s_RadioTime = GetGameTime() + 3.0;
 	s_RadioButtonRef = EntIndexToEntRef(button);
-	s_RadioReached = false;
-
-	ZPOKingsburgV41_SetRadioObjective(button);
 	HookSingleEntityOutput(filter, "OnPass", ZPOKingsburgV41_DefendRadio, true);
 }
 
@@ -806,7 +832,6 @@ static void ZPOKingsburgV41_SetRadioObjective(int button)
 	}
 	else
 	{
-		CanAllBotsReachGoal(s_RadioRoom);
 		NavBotZPSModInterface.SetObjectiveMoveGoal(s_RadioRoom);
 		NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
 	}
@@ -816,15 +841,16 @@ static void ZPOKingsburgV41_CheckRadioReached()
 {
 	int button = EntRefToEntIndex(s_RadioButtonRef);
 
-	if (button == INVALID_ENT_REFERENCE)
+	if (button == INVALID_ENT_REFERENCE || GetGameTime() < s_RadioTime)
 	{
 		return;
 	}
 
 	bool reached = ZPOKingsburgV41_SurvivorShareNear(s_RadioRoom, 100.0) > 0.0;
 
-	if (reached != s_RadioReached)
+	if (s_RadioTime != 0.0 || reached != s_RadioReached)
 	{
+		s_RadioTime = 0.0;
 		s_RadioReached = reached;
 		ZPOKingsburgV41_SetRadioObjective(button);
 	}
@@ -945,7 +971,6 @@ static void ZPOKingsburgV41_GoToTrain(const char[] output, int caller, int activ
 static void ZPOKingsburgV41_WaitOnPlatform()
 {
 	float goal[3] = { 3890.0, -1980.0, -37.0 };
-	CanAllBotsReachGoal(goal);
 	NavBotZPSModInterface.ResetObjective();
 	NavBotZPSModInterface.SetObjectiveMoveGoal(goal);
 	NavBotZPSModInterface.SetCurrentObjective(NAVBOT_ZPS_OBJECTIVE_MOVETO);
